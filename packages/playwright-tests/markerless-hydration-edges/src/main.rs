@@ -29,6 +29,45 @@ fn app() -> Element {
         TextareaHydration {}
         TextareaLeadingNewline {}
         PreLeadingNewline {}
+        ReplaceAttributedRoot {}
+    }
+}
+
+// An element with a dynamic attribute and a dynamic child before a static child
+// owns two anchors: its attributes' (the element) and the child's (the static
+// child after it). Hydration bound the element under the child's id, so its own
+// id was never bound and replacing the component, which inserts before that
+// root, threw in the interpreter and stopped every later update.
+#[component]
+fn ReplaceAttributedRoot() -> Element {
+    let mut replaced = use_signal(|| false);
+    rsx! {
+        div {
+            id: "replace-attributed-root",
+            if replaced() {
+                p { id: "attributed-root-replacement", "replaced" }
+            } else {
+                AttributedRoot { title: "card" }
+            }
+        }
+        button {
+            id: "replace-attributed-root-button",
+            onclick: move |_| replaced.set(true),
+            "replace"
+        }
+    }
+}
+
+#[component]
+fn AttributedRoot(title: String) -> Element {
+    let class = "attributed-root";
+    rsx! {
+        div { class,
+            if !title.is_empty() {
+                h2 { "{title}" }
+            }
+            div { "body" }
+        }
     }
 }
 

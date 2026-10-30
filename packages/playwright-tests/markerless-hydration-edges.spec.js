@@ -328,3 +328,20 @@ test("raw-text elements with a leading newline hydrate and update correctly", as
   await expect(pre).toContainText("CHANGED");
   await expect(pre).not.toContainText("CODE");
 });
+
+test("replacing a hydrated root with dynamic attributes and children", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await page.goto(URL);
+  await page.waitForTimeout(2000);
+
+  const container = page.locator("#replace-attributed-root");
+  await expect(container.locator(".attributed-root")).toHaveCount(1);
+  await page.locator("#replace-attributed-root-button").click();
+  await expect(page.locator("#attributed-root-replacement")).toHaveText("replaced");
+  await expect(container.locator(".attributed-root")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
