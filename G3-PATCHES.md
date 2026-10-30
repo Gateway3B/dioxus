@@ -1,0 +1,71 @@
+# G3 patches
+
+This fork's `main` is upstream `DioxusLabs/dioxus` `main` plus the commits
+below, oldest first. Each upstream PR is one squashed commit titled
+`g3: <what> (DioxusLabs/dioxus#NNNN)`; our own patches use the same `g3:`
+prefix without a PR number. Review this file on every rebase.
+
+Base: upstream `main` at `430cfb563` (2026-10-30), workspace version
+`0.8.0-alpha.3`. Upstream status checked 2026-10-30: every PR below is open
+with no maintainer review, so each needs our own testing (on a device for the
+mobile ones).
+
+## Store release
+
+| PR | What | Why we carry it | Upstream | Conflict notes |
+| --- | --- | --- | --- | --- |
+| [#5735](https://github.com/DioxusLabs/dioxus/pull/5735) | Configurable Android `versionCode` and Apple `CFBundleVersion` | `versionCode` was hard-coded to 1, so Play rejects every upload after the first; CI stamps a build number | open | clean |
+| [#5591](https://github.com/DioxusLabs/dioxus/pull/5591) | App Store-ready iOS bundles (`--appstore`, DT* metadata, Info.plist defaults, profile choice) | `dx bundle --ios` produced an `.ipa` Apple's validator rejects | open | `build/request.rs`: kept #5735's fields and `appstore` |
+| [#5864](https://github.com/DioxusLabs/dioxus/pull/5864) | Sign bundled frameworks before the app | Unsigned Swift plugin frameworks (g3-native-plugins) fail device installs | open | `build/apple.rs`: both add a `tests` module; this PR's is `framework_signing_tests` |
+| [#5901](https://github.com/DioxusLabs/dioxus/pull/5901) | iOS app icon from `[ios] icon` / `[bundle] icon` via actool | iOS apps had no icon; App Store upload fails its icon check | open | clean; actool deployment target uses #5591's `DEFAULT_IOS_DEPLOYMENT_TARGET` |
+| [#5693](https://github.com/DioxusLabs/dioxus/pull/5693) | Android launcher icons from `[bundle] icon` | Android apps always shipped the Dioxus icon | open | The branch also carries an older copy of #5591 and a framework-signing commit #5864 replaces: dropped. Kept its Swift-framework deployment-target pinning (ITMS-90208). `Cargo.lock` re-resolved for `resvg`/`xml-rs` |
+| [#5906](https://github.com/DioxusLabs/dioxus/pull/5906) | Android template to AGP 9.4, compile SDK 37, target SDK 36 | Play's target-API rule; AGP 8 is outdated | open | clean |
+| [#5972](https://github.com/DioxusLabs/dioxus/pull/5972) | Package only the built ABI in APKs | Stale or plugin-prebuilt ABIs ended up in the APK | open | clean |
+| [#5861](https://github.com/DioxusLabs/dioxus/pull/5861) | Apply `[android]` manifest, resources and raw application keys | They were parsed but never applied | open | Ported the PR's module-level `AndroidHandlebarsObjects::new` onto the fields #5735/#5906/#5972 added (`version_code`, `compile_sdk_minor`, `build_tools_version`, `abi`); manifest keeps main's `configChanges`; its tests module is `manifest_tests` |
+| [#5960](https://github.com/DioxusLabs/dioxus/pull/5960) | Keep the native text-selection toolbar in mobile release builds | Release builds removed cut/copy/paste on Android/iOS | open | clean |
+| [#5893](https://github.com/DioxusLabs/dioxus/pull/5893) (iOS half, ported) | `UIApplicationSceneManifest` in the generated iOS Info.plist unless the app sets it | iOS 27 SDK apps are killed at launch without the UIScene life cycle | open, targets `v0.7` | Only the Info.plist half: main already has tao 0.37. `InfoPlistData` keeps #5591's `ios_dt` |
+
+## Mobile robustness
+
+| PR | What | Why we carry it | Upstream | Conflict notes |
+| --- | --- | --- | --- | --- |
+| [#5862](https://github.com/DioxusLabs/dioxus/pull/5862) | Keep `ndk_context` valid across Android activity recreation | A recreated activity left `ndk_context` on a freed activity | open | Main's tao 0.37 upgrade (#5936) already did the core (Application context, `manganis::android::set_activity`); kept main's version. This commit adds only the rest: `with_activity` falls back to the `ndk_context` context, and `navigation\|touchscreen` in `configChanges` |
+| [#5886](https://github.com/DioxusLabs/dioxus/pull/5886) | `VirtualDom::remount_render_target` | Needed to redraw a page that lost its nodes | open | Ported to `packages/vdom` (`dioxus-vdom`) |
+| [#5863](https://github.com/DioxusLabs/dioxus/pull/5863) | Redraw a webview page that replaces an earlier one | A recreated Android activity showed a blank page for good | open | Only the PR's own two commits (its base is #5862/#5886); clean |
+| [#5890](https://github.com/DioxusLabs/dioxus/pull/5890) | Reload a webview whose web content process terminated (iOS/macOS) | Backgrounded iOS apps came back blank | open | Only the PR's own commit; clean |
+| [#5812](https://github.com/DioxusLabs/dioxus/pull/5812) | Edits survive edit-websocket reconnects until acknowledged | UI stopped updating after an iOS resume reconnect | open | `edits.rs` is this PR's design plus #5863's page handling (`connect_script` via `connection_details`, `start_new_page`); `forget_webview` also retires the old worker. `app.rs`/`protocol.rs` keep #5863's. CI: main's cache block plus the PR's step |
+| [#5714](https://github.com/DioxusLabs/dioxus/pull/5714) | Resolve `main` from the app library, not `RTLD_DEFAULT` | Some Android devices crash at launch on a system library's `main` | open | clean |
+| [#5895](https://github.com/DioxusLabs/dioxus/pull/5895) | Interpreter releases removed subtrees, listeners and observers | Memory grew with mount/unmount cycles | open | Generated `native.js`/`hash.txt` conflict with #5812. Without bun, `native.js` is a token-level 3-way merge of both PRs' bun output; `hash.txt` combines both. Regenerate with bun on the next interpreter change |
+
+## Build correctness
+
+| PR | What | Why we carry it | Upstream | Conflict notes |
+| --- | --- | --- | --- | --- |
+| [#6027](https://github.com/DioxusLabs/dioxus/pull/6027) | Fail web builds when `wasm-opt` fails | A failing `wasm-opt` shipped un-optimized wasm (#5705) | open | clean |
+| [#5912](https://github.com/DioxusLabs/dioxus/pull/5912) | No wasm debug symbols by default in release | Release wasm kept debug sections unless `--debug-symbols false` | open | clean |
+| [#5900](https://github.com/DioxusLabs/dioxus/pull/5900) | Hash bundled JS by its esbuild output | Changed imported JS kept the old hashed URL | open | clean |
+
+## Not carried
+
+- Wasm splitting PRs (#5770, #5771, #5772, #5795, #5975, #5990, #5991, #5992,
+  #5738, #5668): on hold until a spike shows fullstack + split hydration works.
+- #5587 (background throttling, macOS hosts only) and #5475 (signal rerun
+  scoping; no measured gain for us).
+
+## How to update
+
+```bash
+git fetch origin
+git rebase origin/main
+```
+
+- Drop each commit whose PR merged upstream (the rebase reports it empty, or
+  drop it with `git rebase --onto`), and update its row here.
+- Re-check the conflict notes above when a rebase stops; most conflicts come
+  back in the same files.
+- Re-run `cargo check -p dioxus-desktop -p dioxus-cli -p manganis` and
+  `cargo check -p dioxus --features web --target wasm32-unknown-unknown`.
+- Tag every state anything consumes as `g3-YYYY.MM.DD` and pin that tag's
+  commit. A rebase rewrites `main`, and Cargo cannot fetch a commit no branch
+  or tag reaches.
+- Build `dx` from the same commit as the libraries.
