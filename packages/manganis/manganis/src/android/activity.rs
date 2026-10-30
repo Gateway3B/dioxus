@@ -25,7 +25,10 @@ pub fn set_activity(activity: GlobalRef) {
 /// # Returns
 ///
 /// Returns `Some(R)` if the operation succeeds, `None` if there's an error
-/// getting the VM, or if no activity has been set with [`set_activity`].
+/// getting the VM.
+///
+/// Without an activity registered through [`set_activity`], the closure receives the
+/// `ndk_context` context (the Application) instead.
 ///
 /// # Example
 ///
@@ -51,9 +54,15 @@ where
     };
     let mut env = vm.attach_current_thread().ok()?;
 
-    // Clone the reference out so that the lock is not held while `f` runs.
-    let activity = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-
-    let activity_obj = activity.as_obj();
-    f(&mut env, &activity_obj)
+    // Clone the reference out so that the lock is not held while `f` runs, and so it stays
+    // alive even if the activity is replaced meanwhile.
+    let activity = ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match activity {
+        Some(activity) => f(&mut env, activity.as_obj()),
+        None => {
+            // SAFETY: `ndk_context` holds this global reference for as long as it is initialised.
+            let context = unsafe { JObject::from_raw(ctx.context() as jni::sys::jobject) };
+            f(&mut env, &context)
+        }
+    }
 }
