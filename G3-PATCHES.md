@@ -52,6 +52,7 @@ mobile ones).
 | `g3: name the JNI result alias JniResult` | `manganis::android::java::Result` → `JniResult` | `android::*` is glob-exported into the `dioxus` prelude, so on Android every app's `Result` was ambiguous (a future-incompat warning that becomes an error). Found building the g3 crates for Android | not reported yet |
 | `g3: let props be named owner or render_fn` | The props builder binds its own `owner` and `render_fn` under reserved names; test in `vdom-macro/tests/builder_names.rs` | A component with a `ReadSignal` prop and a prop called `owner` stopped compiling (0.7.9 read `self.owner`). Found in swift-circuits' `ProfileForm` | not reported yet |
 | `g3: resolve default-members from the workspace root` | `dx` joins `default-members` to the workspace root before canonicalizing | `dx build` run from a member's folder panicked in `workspace.rs` on an `unwrap()`. Found in swift-circuits | not reported yet |
+| `g3: bind hydrated elements under their own anchor` | Markerless hydration takes an element's id only from anchors that own its attributes; unit test in `web/src/hydration/walk.rs`, browser case in `markerless-hydration-edges` | An element with dynamic attributes and a dynamic child before a static child was bound under the child's anchor id, leaving its own id unbound. Replacing it after a server-rendered load threw in the interpreter (`insertBeforeTop`) and froze the page. Found deleting an account in media-mancer | not reported yet |
 
 ## Not carried
 

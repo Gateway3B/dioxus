@@ -210,6 +210,13 @@ impl WebsysDom {
             mounted_events: Vec::new(),
         };
         for anchor in element.dynamic_anchors() {
+            // Anchors for the element's dynamic children share its parent op, but their
+            // node is the next static child (or the element when appending). Only an
+            // anchor that owns attributes addresses this element itself; taking a child
+            // anchor's id bound this element under its child's id and left its own unbound.
+            if anchor.attrs().len() == 0 {
+                continue;
+            }
             let anchor_id = vnode
                 .mounted_anchor_node(anchor, dom)
                 .ok_or(VNodeNotInitialized)?;
@@ -342,4 +349,69 @@ fn emit_text_leaf(
 /// UTF-16 length, matching `Text.length` / `splitText` offsets in JS.
 pub(super) fn utf16_len(s: &str) -> u32 {
     s.chars().map(|c| c.len_utf16()).sum::<usize>() as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dioxus::prelude::*;
+
+    /// An element with a dynamic attribute and a dynamic child before a static child has
+    /// two anchors under it: its attributes', addressing the element, and the child's,
+    /// addressing the static child after it. Hydration must bind the element under the
+    /// first. Binding it under the second left the element's own id unbound, so a later
+    /// edit anchored on it (inserting before a replaced component root) found no node.
+    #[test]
+    fn element_binds_its_own_id_not_its_dynamic_childs() {
+        fn app() -> Element {
+            let class = "card";
+            let header = true;
+            rsx! {
+                div { class,
+                    if header {
+                        span { "header" }
+                    }
+                    p { "body" }
+                }
+            }
+        }
+
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        // The base scope wraps the app; descend through component roots to the `div`.
+        let mut vnode = dom.base_scope().try_mounted_root_node().unwrap();
+        let element = loop {
+            match vnode.vnode().children().next().unwrap() {
+                VNodeChild::Element(element) => break element,
+                VNodeChild::Dynamic(anchor) => {
+                    let slot = anchor.nodes().next().unwrap();
+                    vnode = match &*slot {
+                        DynamicNode::Component(component) => component
+                            .mounted_scope(slot, vnode, &dom)
+                            .and_then(|scope| scope.try_mounted_root_node())
+                            .unwrap(),
+                        DynamicNode::Fragment(_) => vnode.mounted_fragment_children(slot, &dom)[0],
+                        DynamicNode::Text(_) => panic!("expected the app's root element"),
+                    };
+                }
+                VNodeChild::Text(_) => panic!("expected an element"),
+            }
+        };
+
+        let (attrs, children): (Vec<_>, Vec<_>) = element
+            .dynamic_anchors()
+            .partition(|anchor| anchor.attrs().len() > 0);
+        let own_id = vnode.mounted_anchor_node(attrs[0], &dom).unwrap();
+        let child_anchor_id = vnode.mounted_anchor_node(children[0], &dom).unwrap();
+        assert_ne!(
+            own_id, child_anchor_id,
+            "the test needs two distinct anchors"
+        );
+
+        let root_id = mounted_static_node(vnode, element.anchor_index(), None, &dom);
+        let bound = WebsysDom::collect_dynamic_attrs_for_element(vnode, element, &dom, root_id)
+            .unwrap()
+            .mounted_id;
+        assert_eq!(bound, Some(own_id));
+    }
 }
