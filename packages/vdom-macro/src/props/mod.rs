@@ -1444,7 +1444,13 @@ mod struct_info {
                 .extend_fields()
                 .filter_map(|f| f.extends_vec_ident())
                 .map(|name| quote!(#name))
-                .chain(self.has_child_owned_fields().then(|| quote!(owner)))
+                // The builder's own fields are bound under reserved names: the props'
+                // fields are bound by their own names next, so a prop called `owner`
+                // or `render_fn` would otherwise shadow them.
+                .chain(
+                    self.has_child_owned_fields()
+                        .then(|| quote!(owner: __dioxus_owner)),
+                )
                 .collect::<Vec<_>>();
 
             let helper_trait_name = &self.conversion_helper_trait_name;
@@ -1488,7 +1494,7 @@ mod struct_info {
                     if field.builder_attr.skip {
                         quote!(let #name = #body;)
                     } else if is_child_owned_type {
-                        quote!(let #name = #helper_trait_name::into_value(#name, || dioxus_vdom::with_owner(owner.clone(), move || #body));)
+                        quote!(let #name = #helper_trait_name::into_value(#name, || dioxus_vdom::with_owner(__dioxus_owner.clone(), move || #body));)
                     } else {
                         quote!(let #name = #helper_trait_name::into_value(#name, || #body);)
                     }
@@ -1597,7 +1603,7 @@ mod struct_info {
                         #doc
                         pub fn build(self) -> dioxus_vdom::ComponentBuilderOutput<__RenderFn, #name #ty_generics, __ComponentMarker> {
                             let #builder_name {
-                                render_fn,
+                                render_fn: __dioxus_render_fn,
                                 #(#global_field_names,)*
                                 fields,
                                 _marker: _,
@@ -1610,9 +1616,9 @@ mod struct_info {
                                     inner: #original_name {
                                         #( #field_names ),*
                                     },
-                                    owner,
+                                    owner: __dioxus_owner,
                                 };
-                            dioxus_vdom::ComponentBuilderOutput::new(render_fn, props)
+                            dioxus_vdom::ComponentBuilderOutput::new(__dioxus_render_fn, props)
                         }
                     }
                 }
@@ -1627,7 +1633,7 @@ mod struct_info {
                         #doc
                         pub fn build(self) -> dioxus_vdom::ComponentBuilderOutput<__RenderFn, #name #ty_generics, __ComponentMarker> {
                             let #builder_name {
-                                render_fn,
+                                render_fn: __dioxus_render_fn,
                                 #(#global_field_names,)*
                                 fields,
                                 _marker: _,
@@ -1639,7 +1645,7 @@ mod struct_info {
                                 #name {
                                     #( #field_names ),*
                                 };
-                            dioxus_vdom::ComponentBuilderOutput::new(render_fn, props)
+                            dioxus_vdom::ComponentBuilderOutput::new(__dioxus_render_fn, props)
                         }
                     }
                 )
