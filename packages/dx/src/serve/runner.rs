@@ -183,7 +183,9 @@ impl AppServer {
             .flatten();
 
         let watch_fs = args.watch.unwrap_or(true);
-        let hotreload_mode = if args.hot_patch.unwrap_or(true) {
+        // Opt-in for fullstack apps, as `--hot-patch`'s help says: a patch there could leave
+        // the dev server without a running backend. Client-only apps keep upstream's default.
+        let hotreload_mode = if args.hot_patch.unwrap_or(!fullstack) {
             HotReloadMode::Hotpatch
         } else {
             HotReloadMode::RsxOnly
