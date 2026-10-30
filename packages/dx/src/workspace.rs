@@ -371,7 +371,13 @@ impl Workspace {
         if let Some(ws) = &self.cargo_toml.workspace {
             for default in &ws.default_members {
                 let mut workspace_members = self.krates.workspace_members();
-                let default_member_path = std::fs::canonicalize(default).unwrap();
+                // `default-members` are relative to the workspace root, not to the
+                // directory `dx` runs in (often a member's own folder).
+                let Ok(default_member_path) =
+                    std::fs::canonicalize(self.workspace_root().join(default))
+                else {
+                    continue;
+                };
 
                 let found = workspace_members.find_map(|node| {
                     if let krates::Node::Krate { id, krate, .. } = node {

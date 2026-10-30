@@ -45,6 +45,14 @@ mobile ones).
 | [#5912](https://github.com/DioxusLabs/dioxus/pull/5912) | No wasm debug symbols by default in release | Release wasm kept debug sections unless `--debug-symbols false` | open | clean |
 | [#5900](https://github.com/DioxusLabs/dioxus/pull/5900) | Hash bundled JS by its esbuild output | Changed imported JS kept the old hashed URL | open | clean |
 
+## Our own patches
+
+| Commit | What | Why we carry it | Upstream |
+| --- | --- | --- | --- |
+| `g3: name the JNI result alias JniResult` | `manganis::android::java::Result` → `JniResult` | `android::*` is glob-exported into the `dioxus` prelude, so on Android every app's `Result` was ambiguous (a future-incompat warning that becomes an error). Found building the g3 crates for Android | not reported yet |
+| `g3: let props be named owner or render_fn` | The props builder binds its own `owner` and `render_fn` under reserved names; test in `vdom-macro/tests/builder_names.rs` | A component with a `ReadSignal` prop and a prop called `owner` stopped compiling (0.7.9 read `self.owner`). Found in swift-circuits' `ProfileForm` | not reported yet |
+| `g3: resolve default-members from the workspace root` | `dx` joins `default-members` to the workspace root before canonicalizing | `dx build` run from a member's folder panicked in `workspace.rs` on an `unwrap()`. Found in swift-circuits | not reported yet |
+
 ## Not carried
 
 - Wasm splitting PRs (#5770, #5771, #5772, #5795, #5975, #5990, #5991, #5992,
