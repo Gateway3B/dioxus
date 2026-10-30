@@ -147,7 +147,10 @@ enum AssetRepresentation {
 }
 
 fn is_manganis_symbol(name: &str) -> bool {
-    name.contains("__ASSETS__")
+    // `contains`, not `starts_with`: some targets prefix symbol names with `_`. A Windows
+    // link can also emit `__imp___ASSETS__…` import entries, which hold a pointer to the
+    // asset bytes rather than the bytes, so they would fail to deserialize as assets.
+    name.contains("__ASSETS__") && !name.starts_with("__imp_")
 }
 
 /// An asset offset in the binary
@@ -716,4 +719,17 @@ fn manganis_symbols<'a, 'b, R: ReadRef<'a>>(
         let section = file.section_by_index(section_index).ok()?;
         Some((symbol, section))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_manganis_symbol;
+
+    #[test]
+    fn asset_symbols_match_but_windows_import_entries_do_not() {
+        assert!(is_manganis_symbol("__ASSETS__0123abcd"));
+        assert!(is_manganis_symbol("___ASSETS__0123abcd"));
+        assert!(!is_manganis_symbol("__imp___ASSETS__0123abcd"));
+        assert!(!is_manganis_symbol("__LINK_SECTION"));
+    }
 }
