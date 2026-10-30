@@ -271,6 +271,7 @@ pub(crate) struct BuildRequest {
     pub(crate) apple_team_id: Option<String>,
     pub(crate) version_code: Option<u32>,
     pub(crate) bundle_version: Option<String>,
+    pub(crate) appstore: bool,
     pub(crate) session_cache_dir: PathBuf,
     pub(crate) raw_json_diagnostics: bool,
     pub(crate) windows_subsystem: Option<String>,
@@ -721,7 +722,7 @@ impl BuildRequest {
 
         // Determine if we should codesign
         let should_codesign =
-            args.codesign || device.is_some() || args.apple_entitlements.is_some();
+            args.codesign || args.appstore || device.is_some() || args.apple_entitlements.is_some();
 
         // Determining release mode is based on the profile, actually, so we need to check that
         let release = workspace.is_release_profile(&profile);
@@ -923,6 +924,7 @@ impl BuildRequest {
             apple_team_id: args.apple_team_id.clone(),
             version_code: args.version_code,
             bundle_version: args.bundle_version.clone(),
+            appstore: args.appstore,
             raw_json_diagnostics: args.raw_json_diagnostics,
             windows_subsystem: args.windows_subsystem.clone(),
         })
