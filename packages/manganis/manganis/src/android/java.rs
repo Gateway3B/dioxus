@@ -3,13 +3,16 @@ use jni::{
     objects::{JClass, JObject, JObjectArray, JString, JValue, JValueOwned},
 };
 
-/// Result type for JNI operations
-pub type Result<T> = std::result::Result<T, jni::errors::Error>;
+/// Result type for JNI operations.
+///
+/// Not named `Result`: `android::*` is glob-exported up to the `dioxus` prelude,
+/// where a second `Result` makes every app's `Result` ambiguous on Android.
+pub type JniResult<T> = std::result::Result<T, jni::errors::Error>;
 
 /// Helper functions for common JNI operations
 
 /// Create a new Java string tied to the current JNI frame
-pub fn new_string<'env>(env: &mut JNIEnv<'env>, s: &str) -> Result<JString<'env>> {
+pub fn new_string<'env>(env: &mut JNIEnv<'env>, s: &str) -> JniResult<JString<'env>> {
     env.new_string(s)
 }
 
@@ -18,7 +21,7 @@ pub fn new_object_array<'env>(
     env: &mut JNIEnv<'env>,
     len: i32,
     element_class: &str,
-) -> Result<JObjectArray<'env>> {
+) -> JniResult<JObjectArray<'env>> {
     env.new_object_array(len, element_class, &JObject::null())
 }
 
@@ -28,7 +31,7 @@ pub fn set_object_array_element<'env>(
     array: &JObjectArray<'env>,
     index: i32,
     element: JString<'env>,
-) -> Result<()> {
+) -> JniResult<()> {
     env.set_object_array_element(array, index, element)
 }
 
@@ -39,7 +42,7 @@ pub fn call_static_method<'env, 'obj>(
     method_name: &str,
     signature: &str,
     args: &[JValue<'env, 'obj>],
-) -> Result<JValueOwned<'env>> {
+) -> JniResult<JValueOwned<'env>> {
     env.call_static_method(class, method_name, signature, args)
 }
 
@@ -50,12 +53,12 @@ pub fn call_method<'env, 'obj>(
     method_name: &str,
     signature: &str,
     args: &[JValue<'env, 'obj>],
-) -> Result<JValueOwned<'env>> {
+) -> JniResult<JValueOwned<'env>> {
     env.call_method(obj, method_name, signature, args)
 }
 
 /// Find a Java class by name
-pub fn find_class<'env>(env: &mut JNIEnv<'env>, class_name: &str) -> Result<JClass<'env>> {
+pub fn find_class<'env>(env: &mut JNIEnv<'env>, class_name: &str) -> JniResult<JClass<'env>> {
     env.find_class(class_name)
 }
 
@@ -65,7 +68,7 @@ pub fn new_object<'env, 'obj>(
     class_name: &str,
     signature: &str,
     args: &[JValue<'env, 'obj>],
-) -> Result<JObject<'env>> {
+) -> JniResult<JObject<'env>> {
     env.new_object(class_name, signature, args)
 }
 
@@ -74,7 +77,7 @@ pub fn check_self_permission(
     env: &mut JNIEnv,
     activity: &JObject,
     permission: &str,
-) -> Result<bool> {
+) -> JniResult<bool> {
     let permission_string = new_string(env, permission)?;
     let status = env.call_method(
         activity,
@@ -97,7 +100,7 @@ pub fn request_permissions_via_helper(
     activity: &JObject,
     permissions: JObjectArray,
     request_code: i32,
-) -> Result<()> {
+) -> JniResult<()> {
     env.call_static_method(
         helper_class,
         "requestPermissionsOnUiThread",
@@ -115,7 +118,7 @@ pub fn request_permissions_via_helper(
 pub fn load_class_from_classloader<'env>(
     env: &mut JNIEnv<'env>,
     class_name: &str,
-) -> Result<JClass<'env>> {
+) -> JniResult<JClass<'env>> {
     let class_name_jstring = new_string(env, class_name)?;
     let class = env.call_static_method(
         "java/lang/Class",

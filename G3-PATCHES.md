@@ -45,6 +45,12 @@ mobile ones).
 | [#5912](https://github.com/DioxusLabs/dioxus/pull/5912) | No wasm debug symbols by default in release | Release wasm kept debug sections unless `--debug-symbols false` | open | clean |
 | [#5900](https://github.com/DioxusLabs/dioxus/pull/5900) | Hash bundled JS by its esbuild output | Changed imported JS kept the old hashed URL | open | clean |
 
+## Our own patches
+
+| Commit | What | Why we carry it | Upstream |
+| --- | --- | --- | --- |
+| `g3: name the JNI result alias JniResult` | `manganis::android::java::Result` → `JniResult` | `android::*` is glob-exported into the `dioxus` prelude, so on Android every app's `Result` was ambiguous (a future-incompat warning that becomes an error). Found building the g3 crates for Android | not reported yet |
+
 ## Not carried
 
 - Wasm splitting PRs (#5770, #5771, #5772, #5795, #5975, #5990, #5991, #5992,
