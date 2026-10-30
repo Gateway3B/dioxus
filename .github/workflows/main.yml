@@ -390,6 +390,10 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           key: "playwright-${{ matrix.toolchain }}-${{ runner.os }}"
+      - name: Desktop reconnect regressions
+        run: |
+          cargo test -p dioxus-desktop --lib
+          node --test packages/interpreter/tests/native_reconnect.cjs
       - name: Wipe dx cache
         if: runner.os == 'Linux'
         run: |
