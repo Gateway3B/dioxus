@@ -390,6 +390,8 @@ impl BuildRequest {
             /// iOS-only DT metadata (xcrun / Xcode probe). Empty struct on macOS.
             #[serde(flatten)]
             pub ios_dt: IosDtMetadata,
+            /// Declare the UIScene life cycle (iOS only, unless the app declares its own)
+            pub scene_manifest: bool,
         }
 
         // Attempt to use the user's manually specified
@@ -457,6 +459,7 @@ impl BuildRequest {
                             url_schemes: mapper.macos_url_schemes.clone(),
                             background_modes: Vec::new(), // macOS doesn't use UIBackgroundModes
                             ios_dt: IosDtMetadata::default(),
+                            scene_manifest: false,
                         },
                     )
                     .map_err(|e| e.into())
@@ -484,6 +487,15 @@ impl BuildRequest {
                         .unwrap_or(DEFAULT_IOS_DEPLOYMENT_TARGET),
                 );
 
+                // Apps linked against the iOS 27 SDK are refused at launch unless they adopt the
+                // UIScene life cycle. Keep the app's own manifest if it declares one.
+                let scene_manifest = !self
+                    .config
+                    .ios
+                    .plist
+                    .contains_key("UIApplicationSceneManifest")
+                    && !raw_plist.contains("UIApplicationSceneManifest");
+
                 handlebars::Handlebars::new()
                     .render_template(
                         include_str!("../../assets/ios/ios.plist.hbs"),
@@ -501,6 +513,7 @@ impl BuildRequest {
                             url_schemes: mapper.ios_url_schemes.clone(),
                             background_modes: mapper.ios_background_modes.clone(),
                             ios_dt,
+                            scene_manifest,
                         },
                     )
                     .map_err(|e| e.into())
