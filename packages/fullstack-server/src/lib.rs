@@ -47,4 +47,6 @@ pub mod isrg;
 pub use isrg::*;
 
 mod index_html;
-pub(crate) use index_html::IndexHtml;
+// Public because `ServeConfig::with_index_html` takes one: an app that supplies its own page
+// shell (for example a static site that ships no client script) has to be able to build it.
+pub use index_html::IndexHtml;
