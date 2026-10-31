@@ -2109,7 +2109,13 @@ impl AppBuilder {
         } else {
             "http"
         };
-        let server_url = format!("{protocol}://{address}:{port}");
+        // The server nests its whole router, server functions included, under the base path.
+        let base_path = self
+            .build
+            .trimmed_base_path()
+            .map(|base_path| format!("/{base_path}"))
+            .unwrap_or_default();
+        let server_url = format!("{protocol}://{address}:{port}{base_path}");
 
         tracing::info!("Running SSG at {server_url} for {server_exe:?}");
         let server_url = &server_url;
