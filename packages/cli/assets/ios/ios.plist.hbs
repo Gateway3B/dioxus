@@ -87,12 +87,16 @@
 	<key>BuildMachineOSBuild</key>
 	<string>{{ build_machine_os_build }}</string>
 	{{/if}}
+	<!-- Default orientations, each left out when the app declares its own in [ios.plist] -->
+	{{#if default_orientations}}
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	{{/if}}
+	{{#if default_ipad_orientations}}
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -100,6 +104,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	{{/if}}
 
 	{{#if scene_manifest}}
 	<!-- The UIScene life cycle, required by the iOS 27 SDK. One window: tao attaches it to the scene. -->

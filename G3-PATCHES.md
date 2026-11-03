@@ -57,6 +57,7 @@ mobile ones).
 | `g3: make hot-patching opt-in for fullstack apps` | `dx serve` defaults `--hot-patch` to off when the app has a server, as its help text said | Upstream turned it on by default; on media-mancer a patch left the dev server running with no backend ("Backend not ready") | upstream's choice; revisit when fullstack patching is reliable |
 | `g3: export IndexHtml` | `dioxus_server::IndexHtml` is public | `ServeConfig::with_index_html` takes one, but the type was crate-private, so no app could call it. media-mancer's info site uses it to render pages that load no script | not reported yet |
 | `g3: prefix SSG requests with the base path` | `dx build --ssg` asks `<base>/api/static_routes` and renders `<base><route>` | The server nests its whole router under `[web.app] base_path`, so SSG with a base path got empty responses ("Failed to parse static routes"). Found building media-mancer's info site | not reported yet |
+| `g3: let an app declare its own orientations` | An app's `UISupportedInterfaceOrientations` (or `~ipad`) in `[ios.plist]` replaces dx's default instead of being written a second time; the generated Android `MainActivity` drops a manifest orientation lock on screens 600dp and wider | Phones were awkward in landscape with g3-ui, so the apps lock iPhones and Android phones to portrait while tablets rotate. The plist had both keys, which App Store validation rejects; Android 16 already ignores the lock on large screens, and this does the same on 8–15 | not reported yet |
 
 ## Not carried
 

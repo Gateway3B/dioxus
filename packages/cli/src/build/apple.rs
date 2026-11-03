@@ -392,6 +392,10 @@ impl BuildRequest {
             pub ios_dt: IosDtMetadata,
             /// Declare the UIScene life cycle (iOS only, unless the app declares its own)
             pub scene_manifest: bool,
+            /// Write the default iPhone orientations (iOS only, unless the app declares its own)
+            pub default_orientations: bool,
+            /// Write the default iPad orientations (iOS only, unless the app declares its own)
+            pub default_ipad_orientations: bool,
         }
 
         // Attempt to use the user's manually specified
@@ -460,6 +464,8 @@ impl BuildRequest {
                             background_modes: Vec::new(), // macOS doesn't use UIBackgroundModes
                             ios_dt: IosDtMetadata::default(),
                             scene_manifest: false,
+                            default_orientations: false,
+                            default_ipad_orientations: false,
                         },
                     )
                     .map_err(|e| e.into())
@@ -496,6 +502,16 @@ impl BuildRequest {
                     .contains_key("UIApplicationSceneManifest")
                     && !raw_plist.contains("UIApplicationSceneManifest");
 
+                // The template's orientations are defaults. An app that declares either key keeps
+                // its own: a second copy of a key makes an Info.plist App Store validation rejects.
+                // An iPhone app locked to portrait still rotates on an iPad, through the ~ipad key.
+                let declares = |key: &str| {
+                    self.config.ios.plist.contains_key(key)
+                        || raw_plist.contains(&format!("<key>{key}</key>"))
+                };
+                let default_orientations = !declares("UISupportedInterfaceOrientations");
+                let default_ipad_orientations = !declares("UISupportedInterfaceOrientations~ipad");
+
                 handlebars::Handlebars::new()
                     .render_template(
                         include_str!("../../assets/ios/ios.plist.hbs"),
@@ -514,6 +530,8 @@ impl BuildRequest {
                             background_modes: mapper.ios_background_modes.clone(),
                             ios_dt,
                             scene_manifest,
+                            default_orientations,
+                            default_ipad_orientations,
                         },
                     )
                     .map_err(|e| e.into())
@@ -2615,6 +2633,37 @@ mod tests {
         assert_eq!(get("CFBundleShortVersionString"), Some("1.2.3"));
         assert_eq!(get("DTSDKName"), Some("iphoneos18.2"));
         assert_eq!(get("DTXcode"), None);
+    }
+
+    /// An app that locks the iPhone to portrait in `[ios.plist]` gets its own key, once, and
+    /// the iPad keeps rotating through the default `~ipad` key.
+    #[test]
+    fn an_app_declared_orientation_replaces_the_default() {
+        let render = |default_orientations: bool, plist_entries: &str| {
+            handlebars::Handlebars::new()
+                .render_template(
+                    include_str!("../../assets/ios/ios.plist.hbs"),
+                    &serde_json::json!({
+                        "default_orientations": default_orientations,
+                        "default_ipad_orientations": true,
+                        "plist_entries": plist_entries,
+                    }),
+                )
+                .unwrap()
+        };
+        let iphone = "<key>UISupportedInterfaceOrientations</key>";
+        let ipad = "<key>UISupportedInterfaceOrientations~ipad</key>";
+
+        let own = render(
+            false,
+            "<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>",
+        );
+        assert_eq!(own.matches(iphone).count(), 1);
+        assert_eq!(own.matches(ipad).count(), 1);
+
+        let default = render(true, "");
+        assert_eq!(default.matches(iphone).count(), 1);
+        assert_eq!(default.matches(ipad).count(), 1);
     }
 
     fn profile(app_id: &str, devices: &[&str]) -> ProvisioningProfile {
