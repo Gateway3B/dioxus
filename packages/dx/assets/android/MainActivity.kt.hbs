@@ -1,5 +1,18 @@
 package dev.dioxus.main
 
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+
 typealias BuildConfig = {{application_id}}.BuildConfig
 
-class MainActivity : WryActivity()
+class MainActivity : WryActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // An orientation the app's manifest locks is meant for phones. Android 16 ignores it on
+        // screens 600dp and wider for apps that target it; this does the same on earlier
+        // versions, so a portrait-only app still rotates on a tablet.
+        if (resources.configuration.smallestScreenWidthDp >= 600) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        super.onCreate(savedInstanceState)
+    }
+}
