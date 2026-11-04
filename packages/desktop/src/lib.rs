@@ -19,6 +19,8 @@ mod event_handlers;
 mod events;
 mod file_upload;
 mod hooks;
+#[cfg(target_os = "ios")]
+mod ios_viewport;
 mod ipc;
 mod menubar;
 mod mobile;

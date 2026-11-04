@@ -141,6 +141,10 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                     IpcMethod::UserEvent => {}
                     IpcMethod::Query => app.handle_query_msg(msg, id),
                     IpcMethod::BrowserOpen => app.handle_browser_open(msg),
+                    #[cfg(target_os = "ios")]
+                    IpcMethod::Other(crate::ios_viewport::METHOD) => {
+                        app.handle_ios_viewport_fit_msg(msg, id)
+                    }
                     IpcMethod::Other(_) => {}
                 },
             },
