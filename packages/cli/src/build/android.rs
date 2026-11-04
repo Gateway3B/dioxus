@@ -75,6 +75,18 @@ use tokio::process::Command;
 const ANDROID_MANIFEST_TEMPLATE: &str =
     include_str!("../../assets/android/gen/app/src/main/AndroidManifest.xml.hbs");
 
+/// Added to wry's generated `RustWebView`. wry pauses the WebView with its
+/// Activity, on an app switch and on screen off, and Chromium then pauses any
+/// video the page is playing. A plugin that keeps media playing in the
+/// background (g3-native-plugins' media) sets this system property while it
+/// plays, so the pause is skipped and the audio carries on without a gap.
+const RUST_WEBVIEW_CLASS_EXTENSION: &str = r#"
+    override fun onPause() {
+        if (System.getProperty("dioxus.webview.keep_running") == "true") return
+        super.onPause()
+    }
+"#;
+
 /// Values the Android project templates are rendered with.
 #[derive(Serialize)]
 struct AndroidHandlebarsObjects<'a> {
@@ -1009,6 +1021,15 @@ impl BuildRequest {
                 tracing::debug!("Created kotlin directory: {:?}", kotlin_dir);
                 kotlin_dir.into_os_string()
             }),
+            // Kept alongside an extension the app sets itself.
+            (
+                "WRY_RUSTWEBVIEW_CLASS_EXTENSION".to_string(),
+                match std::env::var("WRY_RUSTWEBVIEW_CLASS_EXTENSION") {
+                    Ok(own) => format!("{RUST_WEBVIEW_CLASS_EXTENSION}\n{own}"),
+                    Err(_) => RUST_WEBVIEW_CLASS_EXTENSION.to_string(),
+                }
+                .into(),
+            ),
             // Found this through a comment related to bindgen using the wrong clang for cross compiles
             //
             // https://github.com/rust-lang/rust-bindgen/issues/2962#issuecomment-2438297124
