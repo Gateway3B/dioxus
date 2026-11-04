@@ -1,0 +1,69 @@
+name: g3 CLI image
+
+# Publishes the Dioxus CLI for a fork commit as
+# ghcr.io/gateway3b/dioxus-cli:<commit>. The g3 apps copy `dx` from the image
+# whose tag is the commit their Cargo.lock pins, so the CLI always matches the
+# libraries it bundles, and none of them compile it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rev:
+        description: Full commit SHA to build (defaults to the dispatched ref)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: g3-cli-image-${{ inputs.rev || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build and publish the CLI image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      IMAGE: ghcr.io/gateway3b/dioxus-cli
+      REV: ${{ inputs.rev || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check the commit
+        run: |
+          [[ "$REV" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::rev must be a full 40-character commit SHA, got '$REV'"; exit 1; }
+
+      # Tags are immutable by convention: one commit, one CLI.
+      - name: Skip a commit that is already published
+        id: published
+        run: |
+          if docker manifest inspect "$IMAGE:$REV" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$REV is already published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        if: steps.published.outputs.found != 'true'
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        if: steps.published.outputs.found != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        if: steps.published.outputs.found != 'true'
+        with:
+          context: .github/g3
+          file: .github/g3/dioxus-cli.Dockerfile
+          build-args: DIOXUS_REV=${{ env.REV }}
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.REV }}
+          labels: org.opencontainers.image.source=https://github.com/Gateway3B/dioxus
