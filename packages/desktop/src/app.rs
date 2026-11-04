@@ -362,6 +362,14 @@ impl App {
         }
     }
 
+    /// The page's viewport meta tag changed its `viewport-fit` (see `ios_viewport`).
+    #[cfg(target_os = "ios")]
+    pub fn handle_ios_viewport_fit_msg(&mut self, msg: IpcMessage, id: WindowId) {
+        if let Some(view) = self.webviews.get(&id) {
+            crate::ios_viewport::apply(&view.desktop_context.webview, msg.params());
+        }
+    }
+
     pub fn handle_query_msg(&mut self, msg: IpcMessage, id: WindowId) {
         let Ok(result) = serde_json::from_value::<QueryResult>(msg.params()) else {
             return;

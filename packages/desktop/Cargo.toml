@@ -73,7 +73,7 @@ tray-icon = { workspace = true }
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSThread"] }
-objc2-ui-kit = { workspace = true, features = ["UIView", "UIViewController"] }
+objc2-ui-kit = { workspace = true, features = ["UIView", "UIViewController", "UIScrollView"] }
 
 # use rustls on android
 [target.'cfg(target_os = "android")'.dependencies]
