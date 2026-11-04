@@ -28,6 +28,10 @@ export class NativeInterpreter extends JSChannel_ {
   eventsPath: string;
   headless: boolean;
   kickStylesheets: boolean;
+  // Edit-socket frames (sequence first) waiting for an animation frame. The
+  // renderer sends nothing more until each is acknowledged, so a caller that
+  // holds frames may apply them early with flushQueuedBytes:
+  // g3-route-transitions does inside a view transition's update callback.
   queuedBytes: ArrayBuffer[] = [];
 
   // eventually we want to remove liveview and build it into the server-side-events of fullstack
@@ -434,14 +438,21 @@ export class NativeInterpreter extends JSChannel_ {
     this.queuedBytes.push(bytes);
   }
 
+  // Apply and acknowledge every queued frame.
   flushQueuedBytes() {
-    // drain the queuedBytes
-    const byteArray = this.queuedBytes;
+    const frames = this.queuedBytes;
     this.queuedBytes = [];
 
-    for (let bytes of byteArray) {
-      // @ts-ignore
-      this.run_from_bytes(bytes);
+    for (const frame of frames) {
+      const sequence = new DataView(frame).getBigUint64(0, true);
+      if (sequence > this.appliedEditSequence) {
+        // @ts-ignore - supplied by the binary interpreter
+        this.run_from_bytes(frame.slice(8));
+        this.appliedEditSequence = sequence;
+      }
+      if (this.edits?.readyState === WebSocket.OPEN) {
+        this.edits.send(frame.slice(0, 8));
+      }
     }
   }
 
@@ -453,9 +464,9 @@ export class NativeInterpreter extends JSChannel_ {
       this.run_from_bytes(bytes);
       this.markEditsFinished();
     } else {
-      this.enqueueBytes(bytes);
       requestAnimationFrame(() => {
-        this.flushQueuedBytes();
+        // @ts-ignore
+        this.run_from_bytes(bytes);
         this.markEditsFinished();
       });
     }
@@ -467,6 +478,8 @@ export class NativeInterpreter extends JSChannel_ {
     const generation = ++this.editsGeneration;
     clearTimeout(this.editsReconnectTimer);
     this.edits?.close();
+    // The next connection replays whatever these frames were not acknowledged for.
+    this.queuedBytes = [];
     const socket = new WebSocket(editsPath);
     this.edits = socket;
     socket.binaryType = "arraybuffer";
@@ -494,20 +507,26 @@ export class NativeInterpreter extends JSChannel_ {
         !(event.data instanceof ArrayBuffer) ||
         event.data.byteLength < 8
       ) return;
-      const frame: ArrayBuffer = event.data;
-      const sequence = new DataView(frame).getBigUint64(0, true);
-      const apply = () => {
-        if (generation !== this.editsGeneration) return;
-        if (sequence > this.appliedEditSequence) {
-          // @ts-ignore - supplied by the binary interpreter
-          this.run_from_bytes(frame.slice(8));
-          this.appliedEditSequence = sequence;
-        }
-        if (socket.readyState === WebSocket.OPEN) socket.send(frame.slice(0, 8));
-      };
+      this.queuedBytes.push(event.data);
       // Hidden/headless webviews do not receive requestAnimationFrame callbacks.
-      if (this.headless) apply();
-      else requestAnimationFrame(apply);
+      if (this.headless) {
+        this.flushQueuedBytes();
+        return;
+      }
+      if (this.queuedBytes.length > 1) return;
+      // Frames do not always come: an occluded or screen-off webview gets none,
+      // and a view transition holds them while its update callback runs. The
+      // renderer waits for this acknowledgement before running any task, so
+      // the timer bounds how long the whole app can stall.
+      let raf = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const flush = () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(timer);
+        if (generation === this.editsGeneration) this.flushQueuedBytes();
+      };
+      raf = requestAnimationFrame(flush);
+      timer = setTimeout(flush, 100);
     };
   }
 
