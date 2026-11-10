@@ -1056,6 +1056,17 @@ impl BuildRequest {
         let mut units_compiled = 0;
         let mut emitting_error = false;
 
+        // Track which units this build used so stale copies can be cleaned up later.
+        // Thin builds run rustc directly and only rebuild the tip, so they have nothing to add.
+        let mut usage = match ctx.mode {
+            BuildMode::Thin { .. } => None,
+            _ => crate::artifact_gc::UsageRecorder::new(
+                &self.target_dir,
+                &self.triple.to_string(),
+                &self.profile,
+            ),
+        };
+
         loop {
             use cargo_metadata::Message;
 
@@ -1075,7 +1086,12 @@ impl BuildRequest {
             };
 
             match message {
-                Message::BuildScriptExecuted(_) => units_compiled += 1,
+                Message::BuildScriptExecuted(script) => {
+                    units_compiled += 1;
+                    if let Some(usage) = usage.as_mut() {
+                        usage.record_path(script.out_dir.as_std_path());
+                    }
+                }
                 Message::CompilerMessage(msg) => ctx.status_build_diagnostic(msg.message),
                 Message::TextLine(line) => {
                     // Handle the case where we're getting lines directly from rustc.
@@ -1126,6 +1142,9 @@ impl BuildRequest {
                 // Here, we record
                 Message::CompilerArtifact(artifact) => {
                     units_compiled += 1;
+                    if let Some(usage) = usage.as_mut() {
+                        usage.record_artifact(&artifact);
+                    }
                     let target_name = artifact.target.name.clone();
                     ctx.status_build_progress(
                         units_compiled,
@@ -1157,6 +1176,11 @@ impl BuildRequest {
 
         // Ensure the final exe exists - throw if it doesn't
         let exe = output_location.context("Cargo build failed - no output location. Toggle tracing mode (press `t`) for more information.")?;
+
+        // Only a successful build knows the full set of units in use.
+        if let Some(usage) = usage {
+            usage.finish();
+        }
 
         // Fat builds need to be linked with the fat linker. Would also like to link here for thin builds
         if matches!(ctx.mode, BuildMode::Fat) {

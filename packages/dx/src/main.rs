@@ -5,6 +5,7 @@
 #![allow(clippy::doc_overindented_list_items)]
 #![allow(clippy::collapsible_if)]
 
+mod artifact_gc;
 mod build;
 mod bundler;
 mod cargo_toml;
