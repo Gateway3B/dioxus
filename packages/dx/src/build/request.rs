@@ -777,24 +777,10 @@ impl BuildRequest {
             }
         }
 
-        // When we do android builds we need to make sure we link against the android libraries
-        // We also `--export-dynamic` to make sure we can do shenanigans like `dlsym` the `main` symbol
+        // Android's link flags are passed to the app crate only, in `android_link_args`.
+        // Make sure the NDK is installed before we get that far.
         if matches!(bundle, BundleFormat::Android) {
-            rustflags.flags.extend([
-                "-Clink-arg=-landroid".to_string(),
-                "-Clink-arg=-llog".to_string(),
-                "-Clink-arg=-lOpenSLES".to_string(),
-                "-Clink-arg=-lc++abi".to_string(),
-                "-Clink-arg=-Wl,--export-dynamic".to_string(),
-                // Android 15+ devices can use 16 KB pages. NDK r28+ aligns to 16 KB by default,
-                // but older NDK versions use 4 KB, so set it explicitly.
-                "-Clink-arg=-Wl,-z,max-page-size=16384".to_string(),
-                "-Clink-arg=-Wl,-z,common-page-size=16384".to_string(),
-                format!(
-                    "-Clink-arg=-Wl,--sysroot={}",
-                    workspace.android_tools()?.sysroot().display()
-                ),
-            ]);
+            workspace.android_tools()?;
         }
 
         // Make sure we set the sysroot for ios builds in the event the user doesn't have it set
@@ -1782,6 +1768,7 @@ impl BuildRequest {
         // https://stackoverflow.com/questions/68481401/debugging-a-prebuilt-shared-library-in-android-studio
         if self.bundle == BundleFormat::Android {
             cargo_args.push("-Clink-arg=-Wl,--build-id=sha1".to_string());
+            cargo_args.extend(self.android_link_args());
         }
 
         // Handle frameworks/dylibs by setting the rpath
@@ -3169,6 +3156,31 @@ impl BuildRequest {
         };
 
         Ok(())
+    }
+
+    /// Link against the android libraries, and `--export-dynamic` so we can do shenanigans like
+    /// `dlsym` the `main` symbol.
+    ///
+    /// These only matter when linking the app itself, so they go to the app crate alone rather
+    /// than into RUSTFLAGS. Cargo hashes RUSTFLAGS into every crate, so a change to any of these
+    /// (like the NDK path) would otherwise rebuild the whole graph and leave the old copy behind.
+    fn android_link_args(&self) -> Vec<String> {
+        let Ok(tools) = self.workspace.android_tools() else {
+            return vec![];
+        };
+
+        vec![
+            "-Clink-arg=-landroid".to_string(),
+            "-Clink-arg=-llog".to_string(),
+            "-Clink-arg=-lOpenSLES".to_string(),
+            "-Clink-arg=-lc++abi".to_string(),
+            "-Clink-arg=-Wl,--export-dynamic".to_string(),
+            // Android 15+ devices can use 16 KB pages. NDK r28+ aligns to 16 KB by default,
+            // but older NDK versions use 4 KB, so set it explicitly.
+            "-Clink-arg=-Wl,-z,max-page-size=16384".to_string(),
+            "-Clink-arg=-Wl,-z,common-page-size=16384".to_string(),
+            format!("-Clink-arg=-Wl,--sysroot={}", tools.sysroot().display()),
+        ]
     }
 
     /// Assemble a series of `--config key=value` arguments for the build command.

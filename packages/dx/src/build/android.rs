@@ -1591,6 +1591,16 @@ impl AndroidTools {
             .inspect_err(|_| tracing::trace!("{name} not set"))
             .ok()
             .map(PathBuf::from)
+            .map(|path| Self::normalize_path(&path))
+    }
+
+    /// Spell a path from the environment the same way every time.
+    ///
+    /// The NDK paths end up in flags and env vars that cargo hashes, so `C:/Users/..` from one
+    /// shell and `C:\Users\..` from another would give every crate a new hash, a full rebuild,
+    /// and a second copy of the whole build left in `target`.
+    fn normalize_path(path: &Path) -> PathBuf {
+        dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     }
 }
 
