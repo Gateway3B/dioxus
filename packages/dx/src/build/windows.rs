@@ -167,7 +167,21 @@ impl BuildRequest {
         if !has_default {
             let default_icon = winres_dir.join("icon.ico");
             let mut file = File::create(&default_icon)?;
-            file.write_all(DEFAULT_ICON)?;
+            // No `.ico` was given: make one from whatever icon was.
+            let drawn = bundle.icon.as_ref().and_then(|icons| {
+                let paths: Vec<PathBuf> = icons
+                    .iter()
+                    .filter_map(|icon| self.canonicalize_icon_path(Path::new(icon)).ok())
+                    .collect();
+                match super::icon::Source::pick(&paths).and_then(|source| source.ico()) {
+                    Ok(ico) => Some(ico),
+                    Err(error) => {
+                        tracing::warn!("Using the default Windows icon: {error:#}");
+                        None
+                    }
+                }
+            });
+            file.write_all(drawn.as_deref().unwrap_or(DEFAULT_ICON))?;
             let icon = self.canonicalize_icon_path(&default_icon)?;
             winres.set_icon(icon);
         }

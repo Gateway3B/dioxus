@@ -428,7 +428,15 @@ impl BuildRequest {
         )?;
 
         if let Some(icon) = &self.config.bundle.icon {
-            super::icon::gen_android_icons(icon, res.as_path())?
+            // Icons are named relative to the crate or the workspace.
+            let icons: Vec<String> = icon
+                .iter()
+                .map(|name| match self.canonicalize_icon_path(Path::new(name)) {
+                    Ok(path) => path.display().to_string(),
+                    Err(_) => name.clone(),
+                })
+                .collect();
+            super::icon::gen_android_icons(&icons, res.as_path())?
         } else {
             create_dir_all(res.join("drawable"))?;
             write(

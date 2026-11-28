@@ -540,11 +540,9 @@ impl BuildRequest {
         }
     }
 
-    /// Compile the largest `[ios] icon` image, or else `[bundle] icon` one, into the app's
+    /// Compile the `[ios] icon`, or else the `[bundle] icon` (an SVG, or the largest image), into the app's
     /// `Assets.car` and merge the icon keys actool declares into its `Info.plist`.
     pub(crate) async fn write_ios_app_icon(&self) -> Result<()> {
-        use image::GenericImageView;
-
         let Some(icons) = self
             .config
             .ios
@@ -555,27 +553,17 @@ impl BuildRequest {
             return Ok(());
         };
 
-        // Entries such as `.icns` and `.svg` serve other platforms.
-        let mut sources = Vec::new();
-        for icon in icons
+        // Any format will do: an SVG, or the largest image in the list.
+        let paths: Vec<PathBuf> = icons
             .iter()
-            .filter(|icon| image::ImageFormat::from_path(icon).is_ok())
-        {
-            let path = self.canonicalize_icon_path(Path::new(icon))?;
-            let (width, height) = image::image_dimensions(&path)
-                .with_context(|| format!("Failed to read icon {}", path.display()))?;
-            sources.push((width.min(height), path));
-        }
-        let (_, path) = sources
-            .into_iter()
-            .max_by_key(|(side, _)| *side)
-            .context("No icon is a raster image such as a PNG")?;
-        let icon = image::open(&path)?;
-        if icon.pixels().any(|(_, _, pixel)| pixel[3] < u8::MAX) {
-            bail!(
-                "The icon {} has transparent pixels, but iOS app icons must be opaque. \
-                 Give iOS an opaque image with `[ios] icon` in Dioxus.toml.",
-                path.display()
+            .filter_map(|icon| self.canonicalize_icon_path(Path::new(icon)).ok())
+            .collect();
+        let (icon, transparent) = super::icon::Source::pick(&paths)?.opaque(1024)?;
+        if transparent {
+            tracing::warn!(
+                "The app icon has transparent pixels, but iOS app icons must be opaque, so it \
+                 was placed on white. Give iOS an opaque image with `[ios] icon` in Dioxus.toml \
+                 to choose the background."
             );
         }
 
@@ -587,9 +575,7 @@ impl BuildRequest {
             icon_set.join("Contents.json"),
             r#"{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}]}"#,
         )?;
-        let icon = icon.into_rgb8();
-        image::imageops::resize(&icon, 1024, 1024, image::imageops::FilterType::Lanczos3)
-            .save(icon_set.join("icon.png"))?;
+        icon.save(icon_set.join("icon.png"))?;
 
         let sdk = match self.triple.environment {
             target_lexicon::Environment::Sim => "iphonesimulator",

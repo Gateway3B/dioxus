@@ -18,24 +18,78 @@ use std::{
 
 use crate::error::Result;
 
-enum Source {
+/// The image every platform's icons are drawn from.
+pub(crate) enum Source {
     Svg(Box<resvg::usvg::Tree>),
     DynamicImage(DynamicImage),
 }
 
 impl Source {
-    fn width(&self) -> u32 {
-        match self {
-            Self::Svg(svg) => svg.size().width() as u32,
-            Self::DynamicImage(i) => i.width(),
+    /// Picks the image to draw icons from: the first SVG among `icons`, or
+    /// else the largest image that can be read (PNG, JPEG, WebP, ICO and the
+    /// like). Missing files and entries meant for one platform only, such as
+    /// `.icns`, are passed over, so one `[bundle] icon` list serves every
+    /// platform whatever formats it holds.
+    pub(crate) fn pick(icons: &[PathBuf]) -> Result<Self> {
+        let present = || icons.iter().filter(|path| path.is_file());
+        let is_svg = |path: &&PathBuf| {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+        };
+        if let Some(path) = present().find(is_svg) {
+            let data = std::fs::read(path)?;
+            let mut fontdb = usvg::fontdb::Database::new();
+            fontdb.load_system_fonts();
+            let options = usvg::Options {
+                fontdb: std::sync::Arc::new(fontdb),
+                ..Default::default()
+            };
+            let tree = usvg::Tree::from_data(&data, &options)
+                .with_context(|| format!("Failed to parse the icon {}", path.display()))?;
+            return Ok(Self::Svg(Box::new(tree)));
         }
+        let (_, path) = present()
+            .filter_map(|path| {
+                let (width, height) = image::image_dimensions(path).ok()?;
+                Some((width.min(height), path))
+            })
+            .max_by_key(|(side, _)| *side)
+            .context(
+                "No icon is an SVG or an image dx can read. \
+                 Give `[bundle] icon` an SVG, PNG, JPEG, WebP or ICO file.",
+            )?;
+        let image =
+            open(path).with_context(|| format!("Failed to open the icon {}", path.display()))?;
+        Ok(Self::DynamicImage(image))
     }
 
-    fn height(&self) -> u32 {
-        match self {
-            Self::Svg(svg) => svg.size().height() as u32,
-            Self::DynamicImage(i) => i.height(),
+    /// A Windows `.ico` holding the icon at every size the shell asks for.
+    pub(crate) fn ico(&self) -> Result<Vec<u8>> {
+        use image::codecs::ico::{IcoEncoder, IcoFrame};
+        let mut frames = Vec::new();
+        for size in [16u32, 24, 32, 48, 64, 128, 256] {
+            let image = self.resize_exact(size)?.into_rgba8();
+            frames.push(
+                IcoFrame::as_png(image.as_raw(), size, size, ExtendedColorType::Rgba8)
+                    .context("Failed to encode an icon size")?,
+            );
         }
+        let mut out = Vec::new();
+        IcoEncoder::new(&mut out)
+            .encode_images(&frames)
+            .context("Failed to write the .ico")?;
+        Ok(out)
+    }
+
+    /// The icon at `size` with no transparency, as iOS requires, and whether
+    /// it had any. Transparent areas become white.
+    pub(crate) fn opaque(&self, size: u32) -> Result<(image::RgbImage, bool)> {
+        let image = self.resize_exact(size)?.into_rgba8();
+        let transparent = image.pixels().any(|pixel| pixel[3] < u8::MAX);
+        let mut flat = ImageBuffer::from_pixel(size, size, Rgba([255u8, 255, 255, 255]));
+        image::imageops::overlay(&mut flat, &image, 0, 0);
+        Ok((DynamicImage::ImageRgba8(flat).into_rgb8(), transparent))
     }
 
     fn resize_exact(&self, size: u32) -> Result<DynamicImage> {
@@ -43,17 +97,29 @@ impl Source {
             Self::Svg(svg) => {
                 let mut pixmap =
                     tiny_skia::Pixmap::new(size, size).context("Failed to create pixmap")?;
-                let scale = size as f32 / svg.size().height();
-                resvg::render(
-                    svg,
-                    tiny_skia::Transform::from_scale(scale, scale),
-                    &mut pixmap.as_mut(),
+                // Fit the whole drawing in the square, centred.
+                let (width, height) = (svg.size().width(), svg.size().height());
+                let scale = size as f32 / width.max(height);
+                let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(
+                    (size as f32 - width * scale) / 2.0,
+                    (size as f32 - height * scale) / 2.0,
                 );
+                resvg::render(svg, transform, &mut pixmap.as_mut());
                 let img_buffer = ImageBuffer::from_raw(size, size, pixmap.take())
                     .context("Failed to create image buffer from pixmap")?;
                 Ok(DynamicImage::ImageRgba8(img_buffer))
             }
-            Self::DynamicImage(i) => Ok(i.resize_exact(size, size, FilterType::Lanczos3)),
+            Self::DynamicImage(i) if i.width() == i.height() => {
+                Ok(i.resize_exact(size, size, FilterType::Lanczos3))
+            }
+            Self::DynamicImage(i) => {
+                // Not square: fit it whole, centred on a transparent square.
+                let fitted = i.resize(size, size, FilterType::Lanczos3).into_rgba8();
+                let mut canvas = ImageBuffer::from_pixel(size, size, Rgba([0u8, 0, 0, 0]));
+                let (x, y) = ((size - fitted.width()) / 2, (size - fitted.height()) / 2);
+                image::imageops::overlay(&mut canvas, &fitted, x.into(), y.into());
+                Ok(DynamicImage::ImageRgba8(canvas))
+            }
         }
     }
 }
@@ -364,19 +430,14 @@ fn resize_and_save_adaptive_layer(source: &Source, size: u32, file_path: &Path) 
 pub fn gen_android_icons(icon: &[String], out_dir: &Path) -> Result<()> {
     tracing::info!("Generating Android icons Started");
 
-    let mut source: Option<Source> = None;
-    // Looking for Android VectorDrawable XML (highest priority)
+    // An Android VectorDrawable XML is used as it is.
     for p in icon.iter() {
         let path = Path::new(p);
-        if !path.exists() {
-            continue;
-        }
-        if path
+        let is_xml = path
             .extension()
             .and_then(|s| s.to_str())
-            .map(|s| s.eq_ignore_ascii_case("xml"))
-            .unwrap_or(false)
-        {
+            .is_some_and(|s| s.eq_ignore_ascii_case("xml"));
+        if path.exists() && is_xml {
             copy_android_vector_drawable_xml(path, out_dir)?;
             tracing::info!(
                 "Found Android VectorDrawable XML icon: {}. Copy finished",
@@ -385,56 +446,9 @@ pub fn gen_android_icons(icon: &[String], out_dir: &Path) -> Result<()> {
             return Ok(());
         }
     }
-    // Looking for SVG if no XML
-    if source.is_none() {
-        for p in icon.iter() {
-            let path = Path::new(p);
-            if !path.exists() {
-                continue;
-            }
-            if path
-                .extension()
-                .and_then(|s| s.to_str())
-                .map(|s| s.eq_ignore_ascii_case("svg"))
-                .unwrap_or(false)
-            {
-                let svg_data = std::fs::read(path)?;
-                let mut fontdb = usvg::fontdb::Database::new();
-                fontdb.load_system_fonts();
-                let opt = usvg::Options {
-                    fontdb: std::sync::Arc::new(fontdb),
-                    ..Default::default()
-                };
-                let tree = usvg::Tree::from_data(&svg_data, &opt).context("Failed to parse SVG")?;
-                source = Some(Source::Svg(Box::new(tree)));
-                break;
-            }
-        }
-    }
-    // fallback to first existing file (PNG/JPG/Others)
-    if source.is_none() {
-        for p in icon.iter() {
-            let path = Path::new(p);
-            if path.exists() {
-                source = Some(Source::DynamicImage(
-                    open(path).context("Failed to open image")?,
-                ));
-                break;
-            }
-        }
-    }
-
-    let source = match source {
-        Some(s) => s,
-        None => {
-            return Err(anyhow::anyhow!(
-                "No valid icon file found for Android icons"
-            ));
-        }
-    };
-    if source.width() != source.height() {
-        return Err(anyhow::anyhow!("Icon must be square"));
-    }
+    // Anything else is drawn from: an SVG, or the largest image in the list.
+    let paths: Vec<PathBuf> = icon.iter().map(PathBuf::from).collect();
+    let source = Source::pick(&paths)?;
 
     // For SVG generate Android VectorDrawable XML
     if let Source::Svg(tree) = &source {
@@ -489,7 +503,8 @@ pub fn gen_android_icons(icon: &[String], out_dir: &Path) -> Result<()> {
     // default XML references @drawable layers which are NOT regenerated when
     // a custom icon is set (only the SVG/XML path writes them), so without
     // this the background resolves to the stale default WHITE drawable.
-    // create_dir_all(out_dir.join("mipmap-anydpi-v26"))?;
+    // The SVG path made this folder already; a raster icon gets here without it.
+    create_dir_all(out_dir.join("mipmap-anydpi-v26"))?;
     let adaptive_xml = r#"<?xml version="1.0" encoding="utf-8"?>
             <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
                 <background android:drawable="@mipmap/ic_launcher_background"/>
@@ -502,4 +517,82 @@ pub fn gen_android_icons(icon: &[String], out_dir: &Path) -> Result<()> {
     )?;
     tracing::info!("Generating Android icons Finished");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#173c34"/></svg>"##;
+
+    fn png(dir: &Path, name: &str, width: u32, height: u32) -> PathBuf {
+        let path = dir.join(name);
+        ImageBuffer::from_pixel(width, height, Rgba([200u8, 30, 30, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+
+    #[test]
+    fn a_png_alone_makes_every_android_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let icon = png(dir.path(), "icon.png", 256, 256);
+        let res = dir.path().join("res");
+        gen_android_icons(&[icon.display().to_string()], &res).unwrap();
+        assert!(res.join("mipmap-anydpi-v26/ic_launcher.xml").is_file());
+        for density in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"] {
+            for file in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png", "ic_launcher_background.png"] {
+                assert!(res.join(format!("mipmap-{density}")).join(file).is_file(), "{density}/{file}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_svg_wins_over_images_and_the_largest_image_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = png(dir.path(), "small.png", 32, 32);
+        let large = png(dir.path(), "large.png", 512, 512);
+        let svg = dir.path().join("icon.svg");
+        std::fs::write(&svg, SVG).unwrap();
+        let missing = dir.path().join("gone.icns");
+
+        let picked = Source::pick(&[small.clone(), missing.clone(), large.clone()]).unwrap();
+        assert!(matches!(picked, Source::DynamicImage(ref image) if image.width() == 512));
+        let picked = Source::pick(&[small, large, svg]).unwrap();
+        assert!(matches!(picked, Source::Svg(_)));
+        assert!(Source::pick(&[missing]).is_err());
+    }
+
+    #[test]
+    fn an_ico_is_made_from_any_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = dir.path().join("icon.svg");
+        std::fs::write(&svg, SVG).unwrap();
+        let ico = Source::pick(&[svg]).unwrap().ico().unwrap();
+        let path = dir.path().join("icon.ico");
+        std::fs::write(&path, ico).unwrap();
+        // The decoder reads the largest size in the file.
+        assert_eq!(image::image_dimensions(&path).unwrap(), (256, 256));
+    }
+
+    #[test]
+    fn an_image_that_is_not_square_is_fitted_not_stretched() {
+        let dir = tempfile::tempdir().unwrap();
+        let wide = png(dir.path(), "wide.png", 200, 100);
+        let fitted = Source::pick(&[wide]).unwrap().resize_exact(100).unwrap().into_rgba8();
+        assert_eq!(fitted.dimensions(), (100, 100));
+        assert_eq!(fitted.get_pixel(50, 50)[3], 255, "the image is in the middle");
+        assert_eq!(fitted.get_pixel(50, 5)[3], 0, "with clear bands above and below");
+    }
+
+    #[test]
+    fn an_ios_icon_loses_its_transparency() {
+        let dir = tempfile::tempdir().unwrap();
+        let wide = png(dir.path(), "wide.png", 200, 100);
+        let (flat, transparent) = Source::pick(&[wide]).unwrap().opaque(100).unwrap();
+        assert!(transparent);
+        assert_eq!(flat.get_pixel(50, 5).0, [255, 255, 255]);
+        let square = png(dir.path(), "square.png", 64, 64);
+        assert!(!Source::pick(&[square]).unwrap().opaque(100).unwrap().1);
+    }
 }
