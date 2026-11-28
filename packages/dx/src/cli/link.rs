@@ -134,9 +134,20 @@ impl LinkAction {
             return Ok(());
         }
 
+        let android = self.triple.environment == target_lexicon::Environment::Android;
+
+        // The NDK's clang reads a response file with GNU quoting, where a
+        // backslash escapes the next character. Its arguments are collected
+        // unescaped here and written escaped below.
+        let gnu_args = (cfg!(windows) && android).then(|| {
+            let mut gnu_args = gnu_linker_args_excluding_program_name(&args);
+            gnu_args.retain(|arg| !arg.ends_with(".lib"));
+            gnu_args
+        });
+
         let mut args = get_actual_linker_args_excluding_program_name(args);
 
-        if self.triple.environment == target_lexicon::Environment::Android {
+        if android {
             args.retain(|arg| !arg.ends_with(".lib"));
         }
 
@@ -149,9 +160,15 @@ impl LinkAction {
         match self.linker {
             Some(linker) => {
                 let mut cmd = std::process::Command::new(linker);
-                match cfg!(target_os = "windows") {
-                    true => cmd.arg(format!("@{}", self.link_args_file.display())),
-                    false => cmd.args(args),
+                match (cfg!(target_os = "windows"), gnu_args) {
+                    (true, Some(gnu_args)) => {
+                        let file = self.link_args_file.with_extension("gnu.rsp");
+                        let quoted: Vec<String> = gnu_args.iter().map(|a| gnu_quote(a)).collect();
+                        std::fs::write(&file, quoted.join("\n"))?;
+                        cmd.arg(format!("@{}", file.display()))
+                    }
+                    (true, None) => cmd.arg(format!("@{}", self.link_args_file.display())),
+                    (false, _) => cmd.args(args),
                 };
                 let res = cmd.output().expect("Failed to run linker");
 
@@ -247,6 +264,73 @@ pub fn get_actual_linker_args_excluding_program_name(args: Vec<String>) -> Vec<S
         .skip(1) // the first arg is program name
         .flat_map(|arg| handle_linker_arg_response_file(arg).into_iter())
         .collect()
+}
+
+/// The linker arguments as the linker should see them, for a GNU-style linker:
+/// a response file rustc wrote for one is GNU-quoted, so its lines are
+/// unescaped; arguments rustc passed directly are already plain.
+pub fn gnu_linker_args_excluding_program_name(args: &[String]) -> Vec<String> {
+    args.iter()
+        .skip(1)
+        .flat_map(|arg| match arg.strip_prefix('@') {
+            Some(_) => handle_linker_arg_response_file(arg.clone())
+                .iter()
+                .map(|line| gnu_unescape(line))
+                .collect(),
+            None => vec![arg.clone()],
+        })
+        .collect()
+}
+
+/// Undoes GNU response-file escaping: a backslash takes the next character
+/// as it is.
+fn gnu_unescape(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len());
+    let mut chars = arg.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next()),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Quotes one argument for a GNU-style response file.
+fn gnu_quote(arg: &str) -> String {
+    format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+#[cfg(test)]
+mod gnu_response_file_tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_survive_gnu_quoting() {
+        let path = r"C:\Users\me\target\deps\tawny.rcgu.o";
+        assert_eq!(gnu_quote(path), r#""C:\\Users\\me\\target\\deps\\tawny.rcgu.o""#);
+        assert_eq!(gnu_unescape(gnu_quote(path).trim_matches('"')), path);
+        assert_eq!(gnu_quote(r#"a "b""#), r#""a \"b\"""#);
+    }
+
+    #[test]
+    fn arguments_from_a_rustc_response_file_are_unescaped_once() {
+        let dir = std::env::temp_dir().join(format!("dx-gnu-rsp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rsp = dir.join("linker-arguments");
+        // As rustc writes it for a GNU linker: backslashes doubled.
+        std::fs::write(&rsp, "C:\\\\t\\\\a.o\n-o\nC:\\\\t\\\\out\n").unwrap();
+        let args = vec![
+            "dx".to_string(),
+            r"C:\direct\b.o".to_string(),
+            format!("@{}", rsp.display()),
+        ];
+        assert_eq!(
+            gnu_linker_args_excluding_program_name(&args),
+            vec![r"C:\direct\b.o", r"C:\t\a.o", "-o", r"C:\t\out"]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 // handle Windows linker response file. It's designed to workaround Windows command length limit.
