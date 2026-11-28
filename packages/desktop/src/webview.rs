@@ -512,11 +512,16 @@ impl WebviewInstance {
                         return page_gate.allow_app_page(&var);
                     }
 
-                    // External links always open somewhere else. Prevents the webview from navigating
+                    // External links open somewhere else, unless the app's handler keeps
+                    // them, as `with_navigation_handler` documents: an app that serves its
+                    // own page from a local server navigates the webview there.
                     if var.starts_with("http://")
                         || var.starts_with("https://")
                         || var.starts_with("mailto:")
                     {
+                        if navigation_handler.as_ref().is_some_and(|f| f(&var)) {
+                            return true;
+                        }
                         _ = webbrowser::open(&var);
                         return false;
                     }
