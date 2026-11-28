@@ -12,19 +12,16 @@ const DIOXUS_CODE: &str = r#"
 let dioxus = {
     recv: function () {
         return new Promise((resolve, _reject) => {
-            // Ever 50 ms check for new data
-            let timeout = setTimeout(() => {
-                let __msg = null;
-                while (true) {
-                    let __data = _message_queue.shift();
-                    if (__data) {
-                        __msg = __data;
-                        break;
-                    }
+            // Yield between checks so the WebSocket can deliver the reply.
+            // Zero, false and null are valid messages.
+            const poll = () => {
+                if (_message_queue.length) {
+                    resolve(_message_queue.shift());
+                } else {
+                    setTimeout(poll, 16);
                 }
-                clearTimeout(timeout);
-                resolve(__msg);
-            }, 50);
+            };
+            poll();
         });
     },
 
