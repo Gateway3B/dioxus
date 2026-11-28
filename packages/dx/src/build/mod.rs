@@ -18,6 +18,7 @@ mod windows;
 mod assets;
 mod builder;
 mod context;
+mod fat_archive;
 mod link;
 mod patch;
 mod renderer;

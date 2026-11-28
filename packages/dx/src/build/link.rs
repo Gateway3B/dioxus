@@ -924,65 +924,11 @@ impl BuildRequest {
         // Since we're using the git hash for the CLI entropy, debug builds should always regenerate
         // the archive since their hash might not change, but the logic might.
         if !archive_has_contents || cfg!(debug_assertions) {
-            compiler_rlibs.clear();
-
-            let mut bytes = vec![];
-            let mut out_ar = ar::Builder::new(&mut bytes);
-            for rlib in &rlibs {
-                // Skip compiler rlibs (std, core, ...) since they're missing bitcode. Anything
-                // cargo built for this workspace lives in its build dir, wherever that is.
-                //
-                // https://github.com/rust-lang/rust/issues/94232#issuecomment-1048342201
-                if !is_cargo_built_rlib(rlib, &self.workspace.build_dir) {
-                    compiler_rlibs.push(rlib.clone());
-                    tracing::trace!("Skipping rlib: {:?}", rlib);
-                    continue;
-                }
-
-                tracing::trace!("Adding rlib to staticlib: {:?}", rlib);
-
-                let rlib_contents = std::fs::read(rlib)?;
-                let mut reader = ar::Archive::new(std::io::Cursor::new(rlib_contents));
-                let mut keep_linker_rlib = false;
-                while let Some(Ok(object_file)) = reader.next_entry() {
-                    let name = std::str::from_utf8(object_file.header().identifier()).unwrap();
-                    if name.ends_with(".rmeta") {
-                        continue;
-                    }
-
-                    if object_file.header().size() == 0 {
-                        continue;
-                    }
-
-                    // rlibs might contain dlls/sos/lib files which we don't want to include
-                    //
-                    // This catches .dylib, .so, .dll, .lib, .o, etc files that are not compatible with
-                    // our "fat archive" linking process.
-                    //
-                    // We only trust `.rcgu.o` files to make it into the --all_load archive.
-                    // This is a temporary stopgap to prevent issues with libraries that generate
-                    // object files that are not compatible with --all_load.
-                    // see https://github.com/DioxusLabs/dioxus/issues/4237
-                    if !(name.ends_with(".rcgu.o") || name.ends_with(".obj")) {
-                        keep_linker_rlib = true;
-                        continue;
-                    }
-
-                    archive_has_contents = true;
-                    out_ar
-                        .append(&object_file.header().clone(), object_file)
-                        .context("Failed to add object file to archive")?;
-                }
-
-                // Some rlibs contain weird artifacts that we don't want to include in the fat archive.
-                // However, we still want them around in the linker in case the regular linker can handle them.
-                if keep_linker_rlib {
-                    compiler_rlibs.push(rlib.clone());
-                }
-            }
-
-            let bytes = out_ar.into_inner().context("Failed to finalize archive")?;
-            std::fs::write(&out_ar_path, bytes).context("Failed to write archive")?;
+            (archive_has_contents, compiler_rlibs) = super::fat_archive::build_fat_archive(
+                &self.workspace.build_dir,
+                &rlibs,
+                &out_ar_path,
+            )?;
             tracing::debug!("Wrote fat archive to {:?}", out_ar_path);
 
             // Run the ranlib command to index the archive. This slows down this process a bit,
@@ -1562,7 +1508,7 @@ fn linker_flavor_for_triple(triple: &target_lexicon::Triple) -> LinkerFlavor {
 /// Whether an rlib was built by cargo for this workspace (and so carries bitcode), as opposed to
 /// a toolchain rlib from the sysroot. Cargo puts everything it builds under its build dir, which
 /// can be outside the workspace (`CARGO_TARGET_DIR`, `build.build-dir`).
-fn is_cargo_built_rlib(rlib: &Path, build_dir: &Path) -> bool {
+pub(super) fn is_cargo_built_rlib(rlib: &Path, build_dir: &Path) -> bool {
     if rlib.starts_with(build_dir) {
         return true;
     }
