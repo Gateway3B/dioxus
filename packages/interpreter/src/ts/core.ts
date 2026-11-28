@@ -412,14 +412,16 @@ export class BaseInterpreter {
 
     this.createListener(event_name, node, bubbles);
     if (event_name === "mounted") {
-      (window as any).ipc.postMessage(
-        this.sendSerializedEvent({
-          name: event_name,
-          element: id,
-          data: null,
-          bubbles,
-        }),
-      );
+      // `sendSerializedEvent` delivers the event itself. Its return value is
+      // the handler's reply, not a message: posting it to `ipc` made Android's
+      // web view throw ("Error processing argument at index 0"), which
+      // abandoned the rest of the edits in the frame.
+      this.sendSerializedEvent({
+        name: event_name,
+        element: id,
+        data: null,
+        bubbles,
+      });
     }
   }
 
