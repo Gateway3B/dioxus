@@ -65,7 +65,12 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
     let runtime = virtual_dom.runtime();
 
     // If the hydrate feature is enabled, launch the client with hydration enabled
-    let should_hydrate = web_config.hydrate || cfg!(feature = "hydrate");
+    // A fullstack client hydrates the page its server rendered. A page with no
+    // hydration data was not rendered by a server (a static index the app was
+    // packaged with), so it renders from scratch instead of reading data that
+    // is not there.
+    let should_hydrate =
+        (web_config.hydrate || cfg!(feature = "hydrate")) && page_has_hydration_data();
 
     let mut websys_dom = WebsysDom::new(web_config, runtime);
 
@@ -160,6 +165,11 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
             panic!("Hydration is not enabled. Please enable the `hydrate` feature.");
         }
     } else {
+        // A fullstack client rendering from scratch still uses the fullstack
+        // document and history, which the hydration branch above installs.
+        #[cfg(all(feature = "hydrate", feature = "document"))]
+        virtual_dom.in_scope(ScopeId::ROOT, document::init_fullstack_document);
+
         virtual_dom.rebuild(&mut websys_dom);
 
         websys_dom.flush_edits();
@@ -262,4 +272,13 @@ pub async fn run(mut virtual_dom: VirtualDom, web_config: Config) -> ! {
 
         websys_dom.flush_edits();
     }
+}
+
+/// Whether the server that rendered this page left hydration data in it.
+fn page_has_hydration_data() -> bool {
+    web_sys::window()
+        .and_then(|window| {
+            js_sys::Reflect::get(&window, &"initial_dioxus_hydration_data".into()).ok()
+        })
+        .is_some_and(|data| !data.is_undefined())
 }
