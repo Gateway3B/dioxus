@@ -254,6 +254,8 @@ pub(crate) struct BuildRequest {
     pub(crate) package: String,
     pub(crate) main_target: String,
     pub(crate) features: Vec<String>,
+    /// The renderer the client is built for, when one was chosen or detected.
+    pub(crate) renderer: Option<Renderer>,
     pub(crate) rustflags: cargo_config2::Flags,
     pub(crate) extra_cargo_args: Vec<String>,
     pub(crate) extra_rustc_args: Vec<String>,
@@ -880,6 +882,7 @@ impl BuildRequest {
 
         Ok(Self {
             features,
+            renderer,
             bundle,
             all_features,
             crate_package,

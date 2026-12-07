@@ -382,6 +382,10 @@ impl BuildRequest {
         let main_activity = match self.config.application.android_main_activity.as_deref() {
             Some(activity) => std::fs::read_to_string(self.package_manifest_dir().join(activity))
                 .context("Failed to locate custom MainActivity.kt")?,
+            // Dioxus Native draws the window itself: a NativeActivity, not the web view's.
+            None if self.renderer == Some(crate::Renderer::Native) => {
+                include_str!("../../assets/android/NativeMainActivity.kt").to_string()
+            }
             _ => hbs.render_template(
                 include_str!("../../assets/android/MainActivity.kt.hbs"),
                 &hbs_data,
