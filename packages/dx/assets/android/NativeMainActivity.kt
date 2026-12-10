@@ -54,6 +54,7 @@ class MainActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         drawEdgeToEdge()
+        preferFastestDisplayMode()
         // No text field has focus when the page starts, so no keyboard either, whatever
         // the window had before.
         window.setSoftInputMode(
@@ -73,6 +74,34 @@ class MainActivity : NativeActivity() {
             ) {
                 if (ready) nativeBack() else moveTaskToBack(true)
             }
+        }
+    }
+
+    /**
+     * Asks for the display's fastest mode at its current resolution (120 Hz on a phone
+     * that has it). Android gives each window a preferred mode, and some phones choose a
+     * `NativeActivity`'s themselves: a OnePlus 12 class phone held this activity at 60 Hz
+     * while the same app in a web view got 120 (2026-12-09), so Blitz scrolled at half the
+     * web view's frame rate. The mode is the ceiling; the rate within it follows the
+     * surface's own request (`FrameRateVote` in blitz-shell's `android.rs`), so a still
+     * page still lets the display slow down.
+     */
+    private fun preferFastestDisplayMode() {
+        val display = if (Build.VERSION.SDK_INT >= 30) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return
+        val current = display.mode
+        val fastest = display.supportedModes
+            .filter {
+                it.physicalWidth == current.physicalWidth &&
+                    it.physicalHeight == current.physicalHeight
+            }
+            .maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.also {
+            it.preferredDisplayModeId = fastest.modeId
         }
     }
 
