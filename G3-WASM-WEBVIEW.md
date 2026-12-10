@@ -29,7 +29,13 @@ It was measured on 2026-12-10 (`tawny/docs/android-performance.md`):
   the page's thread.
 
 So this design is a **flagged prototype**, not a replacement. The native
-mobile build stays the default until the prototype passes the tablet.
+mobile build stays the default until the prototype holds up on the phone.
+
+The tablet is no longer a gate (decided 2026-12-10). It is a 2019 32-bit
+device far below anything the apps target, and its numbers have misled
+earlier decisions. Development and functional checks run on a 64-bit phone
+emulator (`Hosted_Perf_API_35`: x86_64, 1080×2400, 4 GB); timing that
+decides anything comes from the phone.
 
 November's attempt (Tawny's "hosted mode", reverted) is the starting point.
 Its lessons are the constraints below.
@@ -157,7 +163,7 @@ by default:
 - **Large media:** in-app proxying costs a copy. URLs that carry their own
   token, such as Tawny's playback proxy URLs, may go straight to the backend.
   The app decides which; the default is to proxy. Measure segment throughput
-  on the tablet in phase 1.
+  and the host's CPU while a video plays, on the phone, in phase 1.
 
 ### The plugin bridge
 
@@ -221,14 +227,17 @@ size-optimised build.
 | Piece | Where | Notes |
 | --- | --- | --- |
 | WebView without a VirtualDom | this fork, `packages/desktop` (`launch_host(HostConfig)`) | Today `launch` always builds a VirtualDom (`launch.rs:212-237`) and the start URL is fixed (`webview.rs:502`). Needs a start URL, the navigation handler, and the existing activity patches (ndk_context, keep media running, reload after the content process dies: reload the start URL, not `BASE_URI`) |
-| Host server: assets, secret, proxy, cookie jar, event socket, `__g3host` | new crate `g3-host` (axum + reqwest + dioxus-cookie) | Reads `www/` from the APK assets (AssetManager) or the iOS bundle |
+| Host server: assets, secret, proxy, cookie jar, event socket, `__g3host` | this fork, new package `packages/hosted` (crate `dioxus-hosted`: axum + reqwest + dioxus-cookie), re-exported by `dioxus` under a `hosted` feature | Reads `www/` from the APK assets (AssetManager) or the iOS bundle. In the fork rather than a g3 crate because dx builds and bundles it, and `launch_host` sits next to it |
 | Plugin bridge | g3-native-plugins `hosted` feature | Wasm client + host router, per plugin |
 | Back on wasm | g3-route-transitions `hosted` | As above |
-| Bundling | prototype: a `just` recipe; later dx `--hosted` | Build the web client, copy `public/` into the mobile bundle's `www/`, build the host. dx has no combined build today (`cli/build.rs:71-74`) |
+| Bundling | dx: `dx build --android --hosted` and `dx serve --android --hosted`, from phase 1 | dx builds the web client (the app's web features plus `hosted-page`), puts its `public/` into the Android assets as `www/` (iOS: the bundle), then builds the host (mobile features plus `hosted-host`). dx has no combined build today (`cli/build.rs:71-74`); `--fullstack` already builds two targets, and `--hosted` follows that pattern with web + mobile. `serve` rebuilds the page on change and the host reloads the WebView; hot-patching is out of scope at first |
 | App extensions | each app, `host` module | Routes under `/__<app>/` plus startup values |
 
 ### Feature flags
 
+- **Dioxus:** a `hosted` feature on the `dioxus` crate brings in
+  `dioxus-hosted` and `launch_host`. dx's `--hosted` turns the app's two
+  features on; no app passes them by hand.
 - **The app:** gets `hosted-page` (the web build plus g3's `hosted` client
   halves) and `hosted-host` (added to its existing `mobile` build).
 - **The host binary is the existing native mobile build** plus `hosted-host`.
@@ -269,10 +278,11 @@ The page-side gesture scripts stay, since the web build uses them too.
 ## The slow-device problem
 
 On the Tab A, Rust's handlers took 300–580 ms, and compiling for speed changed
-that by 5–10%. The first job is to find out where that time goes:
+that by 5–10%. The tablet is no longer a target, but the same work runs on
+every device, so where that time goes still matters:
 
-- Record a DevTools performance trace of each slow interaction on the tablet,
-  in the hosted page.
+- Record a DevTools performance trace of each slow interaction in the hosted
+  page, on the emulator during development and on the phone for numbers.
 - Split the time into wasm, the interpreter's DOM calls, and style and layout.
 
 If DOM edits dominate, these are levers that also help the web build:
@@ -281,37 +291,37 @@ If DOM edits dominate, these are levers that also help the web build:
 - batching edits per frame. `packages/web` flushes once per render, and its
   rAF batching is commented out (`web/src/lib.rs:256-271`).
 
-If the floor still can't be met, the per-device setting is the fallback:
-hosted where it wins, native where it doesn't.
+The per-device setting remains the fallback for any device where hosted
+loses.
 
 ## Phases and gates
 
-0. **Profile on the Tab A** (no code). Gate: there is a credible lever for the
-   tablet's handler time, or a decision to accept per-device choice.
-1. **Prototype:**
+1. **Prototype**, developed on the phone emulator:
    - fork `launch_host`;
-   - `g3-host` (assets, secret, proxy, cookie jar, `__g3host`);
-   - Tawny's page and host with no plugins, built by a `just` recipe;
+   - `packages/hosted` (assets, secret, proxy, cookie jar, `__g3host`);
+   - dx `--hosted` for Android;
+   - Tawny's page and host with no plugins, built by `dx build --android
+     --hosted`;
    - device backend and remote backend;
-   - measure the five interactions plus cold start, on both devices, with
-     `scripts/measure-android.mjs`.
-   Gate:
-   - the phone keeps its lead;
+   - measure the five interactions plus cold start with
+     `scripts/measure-android.mjs` and a DevTools trace of each.
+   Gate (numbers from the phone; the emulator until it is available):
+   - the phone keeps its lead over the native build;
    - cold start is within 150 ms of native;
-   - video plays through the proxy without stalls on the tablet.
+   - video plays through the proxy without stalls.
 2. **Plugins:** back, appearance, safe area, external URL, clipboard,
    storage, media, deep links, updater. Each one goes over the bridge with
    no synchronous calls.
 3. **Tawny's host extensions:** on-phone resolving, export, library move.
    Then the per-device setting, and a week of daily use on the phone.
-4. **dx `--hosted` and iOS.** Only after 3 holds up.
+4. **iOS.** Only after 3 holds up.
 
 ## Risks
 
 - **Port collisions** move the origin and empty the page's cache for that
   launch (rare; mitigated by the storage rule).
 - **Two runtimes in memory:** the host's Rust and the page's wasm. Measure
-  RSS on the tablet in phase 1.
+  RSS on the phone in phase 1.
 - **Proxying video segments** costs CPU on slow devices. Token URLs can go
   direct.
 - **The OS can kill the WebView's process in the background.** The host
