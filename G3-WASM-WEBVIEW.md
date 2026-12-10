@@ -1,0 +1,324 @@
+# Wasm in the WebView: design
+
+Status: design, 2026-12-10. Nothing here is built yet. The first app is Tawny.
+
+## Why
+
+A Dioxus mobile app today runs Rust natively and drives the page across the
+WebView bridge:
+
+- Every DOM event reaches Rust as a synchronous XHR to `/__events`
+  (`packages/interpreter/src/ts/native.ts:604-628`).
+- Edits come back over a WebSocket on 127.0.0.1 (`packages/desktop/src/edits.rs`).
+
+That round trip is why the g3 crates and the apps carry page-side scripts for
+anything that must feel immediate: g3-ui's swipe and drag scripts, the
+stand-in toast, Tawny's player controls, and the idle-time cache writes. Each
+of these says in a comment that it exists because a Rust handler blocks the
+page.
+
+The alternative is to run the app's **web build** (Rust compiled to wasm,
+rendered by `packages/web`) inside the WebView. A native **host** sits beside
+it for what a page cannot do.
+
+It was measured on 2026-12-10 (`tawny/docs/android-performance.md`):
+
+- **On a 2024 flagship phone** it was faster at every interaction: 25–45 ms
+  sooner, and half the dropped frames opening the player.
+- **On a 2019 32-bit tablet** it was worse: Rust's handlers ran 300–580 ms on
+  the page's thread.
+
+So this design is a **flagged prototype**, not a replacement. The native
+mobile build stays the default until the prototype passes the tablet.
+
+November's attempt (Tawny's "hosted mode", reverted) is the starting point.
+Its lessons are the constraints below.
+
+## Constraints
+
+1. **Nothing synchronous between the page and native code.** In November, a
+   plugin call that waited on Android's main thread took 360–520 ms under
+   load, and a once-a-second deep-link poll froze the page.
+2. **One origin for the page and its API.** The wasm fullstack client builds
+   server function and WebSocket URLs from the path alone
+   (`packages/fullstack/src/client.rs:181-211`,
+   `payloads/websocket.rs:610-631`), and ignores `set_server_url`. Whatever
+   serves the page must also answer `/api/...`.
+3. **Request bodies.** wry's Android custom protocol never passes a request
+   body (`wry/src/android/binding.rs:170`), and its responder blocks a thread
+   for up to 30 s. The page cannot be served through `dioxus://` on Android.
+4. **The page's storage must survive launches.** localStorage and IndexedDB
+   (g3-cache's web backend) are per origin, and the origin includes the port.
+5. **Mainline Dioxus has none of this.** Everything sits behind a feature. The
+   existing mobile build, and the scripts that hide its latency, stay until
+   the prototype replaces them.
+
+## Shape
+
+```
+┌──────────────── Android / iOS app (one APK / IPA) ─────────────────┐
+│                                                                    │
+│  WebView ── http://127.0.0.1:<app port>/ ──►  Host (native Rust)   │
+│  ┌──────────────────────────┐                ┌───────────────────┐ │
+│  │ Page: the web build      │  GET /, assets │ serve www/ from   │ │
+│  │ wasm + packages/web      │ ─────────────► │ the bundle        │ │
+│  │ router, g3-ui, g3-cache  │  /api/...      │ proxy to backend  │ │
+│  │ (IndexedDB)              │ ─────────────► │ + cookie jar      │ │
+│  │                          │  /__g3/...     │ plugin bridge     │ │
+│  │                          │ ◄────────────► │ event socket      │ │
+│  └──────────────────────────┘                │ app extensions    │ │
+│        ▲ evaluateJavascript (existing        └───────────────────┘ │
+│        │ Kotlin/Swift plugin events: back,             │           │
+│        │ safe area, media)                             ▼           │
+│                                        backend: remote server, or  │
+│                                        the on-device backend       │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+- **Page:** the app's web build, compiled with a `hosted` feature. It is a
+  normal web client: browser router, real history, IndexedDB cache, its own
+  cookies with the host.
+- **Host:** a native Rust binary with no VirtualDom. It opens the WebView and
+  runs a small HTTP server on 127.0.0.1, which:
+  - serves the bundled web build;
+  - proxies the API to the chosen backend;
+  - answers plugin calls;
+  - runs whatever the app needs natively (Tawny: the device backend,
+    on-phone stream resolving, video export).
+
+### Why a localhost server, not the custom protocol
+
+- **Bodies and streaming:** a localhost server gets request bodies and
+  streams on both platforms. Android's custom protocol does not (constraint 3).
+- **Same origin:** it gives the page and its API one origin, so server
+  functions, WebSockets and cookies work unchanged (constraint 2).
+- **Same on every platform:** Android, iOS and desktop share one code path.
+  Frando reported on the Dioxus Discord that a localhost WebSocket gave
+  consistent performance across platforms, unlike each platform's own IPC.
+- **Already allowed:** the dx Android template already permits cleartext to
+  127.0.0.1 (`network_security_config.xml`). iOS ATS allows local networking.
+
+`WebViewAssetLoader` (wry `with_asset_loader`) was considered instead. It
+serves APK assets fast on a stable https origin, but the API would then be
+cross-origin to the host, and the wasm client only calls its own origin
+(constraint 2). Working around that needs a fork change to the fullstack
+client, CORS on the host, and cross-site cookies, which a WebView sends only
+when its third-party cookie setting allows. It is Android-only too.
+
+### The port and the page's storage
+
+The host listens on a **fixed port per app**, derived from the app id: a hash
+into 20000–59999. The page's origin, and with it localStorage and IndexedDB,
+therefore stays the same across launches.
+
+If that port is taken, the host tries the next few ports in a fixed order.
+On a fallback launch the page starts with empty storage. That is acceptable
+only because of this rule:
+
+**The page's own storage is a cache. Anything that must survive lives in the
+host.** That covers:
+
+- the backend choice;
+- the session;
+- per-device settings that matter;
+- downloads' index.
+
+The host pushes them to the page at start (see "Startup state").
+
+### Security
+
+Any app on the device can connect to 127.0.0.1, so the host trusts nothing
+by default:
+
+- **Per-launch secret:** the host generates a random token and starts the
+  WebView at `/__g3/enter?t=<token>`. That sets an `HttpOnly; SameSite=Strict`
+  cookie and redirects to `/`. Every other request without the cookie gets
+  `403`. The token is never stored.
+- **Host header:** must be `127.0.0.1:<port>`, which stops DNS rebinding.
+- **Origin on the host's own routes:** `/__g3/*` and app routes reject any
+  `Origin` that is not the page's.
+- **The page never holds the backend session.** The proxy keeps it in the
+  same Keychain/KeyStore cookie jar the native build uses today
+  (`dioxus-cookie` `KeyringCookieStore`). Switching an install between the
+  native build and hosted keeps the user signed in.
+- **Navigation:** only the host origin stays in the WebView. Other http(s)
+  links go to the system browser, through the existing navigation handler
+  (g3 patch "let the navigation handler keep http pages in the webview").
+
+### The API proxy
+
+- **What it does:** `/api/*` (and any prefix the app registers) is forwarded
+  to the backend URL: a remote server, or the on-device backend's
+  `127.0.0.1:<port>`. Bodies, streaming responses, SSE and WebSockets pass
+  through.
+- **Origin header:** the proxy drops the page's `Origin`. The server already
+  treats a request without `Origin` as a native client (g3-auth `csrf.rs:15-17`),
+  and the host has enforced its own origin check before forwarding.
+- **Large media:** in-app proxying costs a copy. URLs that carry their own
+  token, such as Tawny's playback proxy URLs, may go straight to the backend.
+  The app decides which; the default is to proxy. Measure segment throughput
+  on the tablet in phase 1.
+
+### The plugin bridge
+
+- **Page → host:** a page→host call is a `fetch` POST to
+  `/__g3/native/<plugin>/<method>` with a JSON body.
+  - It is always async. There are no synchronous calls and no eval-and-wait.
+  - g3-native-plugins gets a `hosted` feature with two halves: a wasm client
+    and a host router that calls the existing JNI/Swift code.
+- **Rust API:** g3-native-plugins' API is synchronous today. Under `hosted`:
+  - **Commands** become fire-and-forget: external URL, clipboard, share,
+    media prepare and active/clear, updater install.
+  - **Queries** answer from a snapshot that the host pushes at start and
+    keeps current over the event socket: appearance, safe area, updater
+    state, the deep-link queue.
+  - Anything that cannot fit either shape gets an `async fn` under `hosted`.
+- **Host → page, two paths:**
+  - **Existing direct evals:** the Kotlin/Swift plugins that already
+    `evaluateJavascript` into the WebView (back's `g3nativeback`, safe-area
+    variables, media's player events) keep working unchanged, because the
+    WebView is the same.
+  - **Event socket:** everything else goes over one WebSocket,
+    `/__g3/events`, in place of the polling that exists today (deep links
+    once a second, updater state every 500 ms).
+
+### Startup state
+
+When the host serves `index.html`, it adds one inline script,
+`window.__g3host = {…}`, holding:
+- the host ABI version and platform;
+- dark mode and safe-area insets;
+- the backend mode;
+- app-specific values.
+
+The page reads it synchronously at boot, so the first render needs no round
+trip.
+
+### Back
+
+- **Android:** Back dispatches `g3nativeback` into the page, as today.
+- **g3-route-transitions:** its `native-back` currently compiles only for
+  android/ios targets. Under `hosted` it compiles for wasm too:
+  - the page handles the event with its own router, with no `dioxus.send`
+    round trip;
+  - when nothing in the page takes it, the page posts `back/fall_through`
+    and the host lets the activity finish.
+
+### Startup time
+
+The page's wasm has to compile on every cold start: 3.3 MB for Tawny's
+size-optimised build.
+
+- **Code cache:** the host serves the wasm as `application/wasm`, with a
+  content hash in the name and `Cache-Control: immutable`. The WebView's
+  code cache then keeps the compiled module after the first launch.
+- **First paint:** the existing native background color and first-paint head
+  keep the screen from flashing while it loads.
+- **Target:** cold start within 150 ms of the native build on the phone.
+
+## Pieces and where they live
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| WebView without a VirtualDom | this fork, `packages/desktop` (`launch_host(HostConfig)`) | Today `launch` always builds a VirtualDom (`launch.rs:212-237`) and the start URL is fixed (`webview.rs:502`). Needs a start URL, the navigation handler, and the existing activity patches (ndk_context, keep media running, reload after the content process dies: reload the start URL, not `BASE_URI`) |
+| Host server: assets, secret, proxy, cookie jar, event socket, `__g3host` | new crate `g3-host` (axum + reqwest + dioxus-cookie) | Reads `www/` from the APK assets (AssetManager) or the iOS bundle |
+| Plugin bridge | g3-native-plugins `hosted` feature | Wasm client + host router, per plugin |
+| Back on wasm | g3-route-transitions `hosted` | As above |
+| Bundling | prototype: a `just` recipe; later dx `--hosted` | Build the web client, copy `public/` into the mobile bundle's `www/`, build the host. dx has no combined build today (`cli/build.rs:71-74`) |
+| App extensions | each app, `host` module | Routes under `/__<app>/` plus startup values |
+
+### Feature flags
+
+- **The app:** gets `hosted-page` (the web build plus g3's `hosted` client
+  halves) and `hosted-host` (added to its existing `mobile` build).
+- **The host binary is the existing native mobile build** plus `hosted-host`.
+  At launch it either runs the native UI as today or starts the host. Which
+  one is a per-device setting ("Run in the WebView (experimental)"),
+  defaulting off.
+  - One APK can then be compared both ways on the same device.
+  - The cost is the web bundle in the APK (~3–6 MB).
+- **Without `hosted-*`,** nothing changes for any app or for mainline Dioxus.
+
+## Tawny mapping
+
+Each Android-only piece moves to the host as follows:
+
+| Today (native build) | Hosted |
+| --- | --- |
+| `server_url` picks the backend and calls `set_server_url` | The host owns the backend choice. The page reads it from `__g3host` and changes it with `/__tawny/backend` |
+| Device backend (`libtawny_backend.so` via libloading, 127.0.0.1:48080) | Unchanged, loaded by the host, which proxies to it |
+| `local_streams` (Chaquopy yt-dlp over JNI) and `local_relay` | `/__tawny/resolve` on the host, async. The relay stays as it is (its own port, CORS `*`) |
+| `video_export` | `/__tawny/export/begin`/`finish` on the host; chunks still go to the relay |
+| `library_move` | `/__tawny/library/move` on the host |
+| Media session, PiP, system bars (hidden buttons and plugin calls) | Bridge commands. MediaPlugin's own evals into `#tawny-player video` keep working |
+| Deep links (`take_link` polled every second) | Event socket |
+| Updater (500 ms poll) | Snapshot plus event socket |
+| `nativeSessionRefresher` over `dioxus.send` | The web path: the transport fetches `refreshUrl` through the proxy |
+| Session cookie in the native jar, WebView fetches get 401 | The proxy adds the session to every request, so page-side fetches to guarded endpoints just work |
+| redb cache | g3-cache's IndexedDB backend (needs the fixed port) |
+
+After the prototype, Tawny's bridge-only workarounds can be dropped under
+`hosted`:
+- `nativeSessionRefresher`;
+- the cache's idle-time write delay;
+- `tawny_mouse_navigation.js`'s `dioxus.send`;
+- the hidden native buttons.
+
+The page-side gesture scripts stay, since the web build uses them too.
+
+## The slow-device problem
+
+On the Tab A, Rust's handlers took 300–580 ms, and compiling for speed changed
+that by 5–10%. The first job is to find out where that time goes:
+
+- Record a DevTools performance trace of each slow interaction on the tablet,
+  in the hosted page.
+- Split the time into wasm, the interpreter's DOM calls, and style and layout.
+
+If DOM edits dominate, these are levers that also help the web build:
+- fewer edits per interaction, such as stable keys and not re-rendering the
+  whole feed for one card;
+- batching edits per frame. `packages/web` flushes once per render, and its
+  rAF batching is commented out (`web/src/lib.rs:256-271`).
+
+If the floor still can't be met, the per-device setting is the fallback:
+hosted where it wins, native where it doesn't.
+
+## Phases and gates
+
+0. **Profile on the Tab A** (no code). Gate: there is a credible lever for the
+   tablet's handler time, or a decision to accept per-device choice.
+1. **Prototype:**
+   - fork `launch_host`;
+   - `g3-host` (assets, secret, proxy, cookie jar, `__g3host`);
+   - Tawny's page and host with no plugins, built by a `just` recipe;
+   - device backend and remote backend;
+   - measure the five interactions plus cold start, on both devices, with
+     `scripts/measure-android.mjs`.
+   Gate:
+   - the phone keeps its lead;
+   - cold start is within 150 ms of native;
+   - video plays through the proxy without stalls on the tablet.
+2. **Plugins:** back, appearance, safe area, external URL, clipboard,
+   storage, media, deep links, updater. Each one goes over the bridge with
+   no synchronous calls.
+3. **Tawny's host extensions:** on-phone resolving, export, library move.
+   Then the per-device setting, and a week of daily use on the phone.
+4. **dx `--hosted` and iOS.** Only after 3 holds up.
+
+## Risks
+
+- **Port collisions** move the origin and empty the page's cache for that
+  launch (rare; mitigated by the storage rule).
+- **Two runtimes in memory:** the host's Rust and the page's wasm. Measure
+  RSS on the tablet in phase 1.
+- **Proxying video segments** costs CPU on slow devices. Token URLs can go
+  direct.
+- **The OS can kill the WebView's process in the background.** The host
+  reloads the start URL. The page must restore from its route and the host's
+  state, and the player resumes from the host's media session.
+- **Two builds per release:** web and host, built together by the recipe and
+  then by dx. The host checks `__g3host`'s ABI version against the page.
+- **Later, not now:** the page could be updated over the air from the server
+  (signed with the updater's minisign key, checked against the host ABI).
+  Not part of this design.
