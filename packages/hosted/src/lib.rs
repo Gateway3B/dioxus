@@ -97,6 +97,7 @@ pub fn launch(config: HostConfig) -> ! {
         origin: format!("http://127.0.0.1:{port}"),
         secret: secret.clone(),
         startup: serde_json::Value::Object(config.startup),
+        page: Default::default(),
     });
     let router = server::router(state, config.routes);
 

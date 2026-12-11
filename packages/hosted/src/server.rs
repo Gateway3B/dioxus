@@ -26,6 +26,8 @@ pub(crate) struct State {
     pub(crate) origin: String,
     pub(crate) secret: String,
     pub(crate) startup: serde_json::Value,
+    /// The rendered index, once the first request built it; `None` when the bundle has none.
+    pub(crate) page: std::sync::OnceLock<Option<String>>,
 }
 
 pub(crate) fn router(state: Arc<State>, routes: Option<Router>) -> Router {
@@ -77,22 +79,30 @@ struct Enter {
     t: String,
 }
 
-/// The WebView's first load: trade the launch secret for the session cookie.
+/// The WebView's first load: trade the launch secret for the session cookie, and answer with
+/// the page itself rather than a redirect to it, which would cost a round trip on every launch.
+/// The page moves its address to `/` before the app reads it.
 async fn enter(Extension(state): Extension<Arc<State>>, Query(query): Query<Enter>) -> Response {
     if !constant_time_eq(query.t.as_bytes(), state.secret.as_bytes()) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    // A build made for measuring can hold the first page, so a tracer can attach to the
+    // WebView's fresh renderer before the page loads into it.
+    if let Some(ms) = option_env!("DIOXUS_HOSTED_HOLD_ENTER_MS").and_then(|ms| ms.parse().ok()) {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
     }
     let cookie = format!(
         "{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Strict",
         state.secret
     );
-    Response::builder()
-        .status(StatusCode::FOUND)
-        .header(header::LOCATION, "/")
-        .header(header::SET_COOKIE, cookie)
-        .header(header::CACHE_CONTROL, "no-store")
-        .body(Body::empty())
-        .expect("a valid redirect")
+    let mut response = index(&state).await;
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// A file of the web build, the page itself for a navigation, or else the backend's answer.
@@ -142,34 +152,22 @@ fn static_file(path: &str, bytes: Vec<u8>) -> Response {
         .expect("a valid file response")
 }
 
-/// The web build's index, with the startup state the page reads before its first render.
-async fn index(state: &State) -> Response {
-    let Some(html) = tokio::task::spawn_blocking(|| www::read("index.html"))
-        .await
-        .ok()
-        .flatten()
-    else {
+/// The web build's index, with the startup state the page reads before its first render. Built
+/// once per launch: the bundle and the startup state do not change while the host runs.
+async fn index(state: &Arc<State>) -> Response {
+    let page = {
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || state.page.get_or_init(|| render_index(&state)).clone())
+            .await
+            .ok()
+            .flatten()
+    };
+    let Some(html) = page else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             "This build has no page: build it with `dx build --hosted`.",
         )
             .into_response();
-    };
-    let html = String::from_utf8_lossy(&html);
-
-    let host = serde_json::json!({
-        "abi": ABI_VERSION,
-        "platform": std::env::consts::OS,
-        "app": state.startup,
-    });
-    // `</` cannot end the script early inside a JSON string.
-    let script = format!(
-        "<script>window.__g3host={};</script>",
-        host.to_string().replace("</", "<\\/")
-    );
-    let html = match html.find("<head>") {
-        Some(at) => format!("{}{script}{}", &html[..at + 6], &html[at + 6..]),
-        None => format!("{script}{html}"),
     };
 
     Response::builder()
@@ -177,6 +175,52 @@ async fn index(state: &State) -> Response {
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from(html))
         .expect("a valid page response")
+}
+
+fn render_index(state: &State) -> Option<String> {
+    let html = String::from_utf8_lossy(&www::read("index.html")?).into_owned();
+
+    let host = serde_json::json!({
+        "abi": ABI_VERSION,
+        "platform": std::env::consts::OS,
+        "app": state.startup,
+    });
+    // Ahead of everything else in the head:
+    // - the address becomes `/`, so the app's router never sees the enter URL;
+    // - `__g3host`, read synchronously at boot (`</` cannot end the script early in JSON);
+    // - IndexedDB's backing store starts opening now, in parallel with the wasm, instead of when
+    //   the app's first cached read asks for it;
+    // - the wasm starts downloading with the page, not after the loader script has run.
+    let mut head = format!(
+        "<script>if(location.pathname==={ENTER_PATH:?})history.replaceState(null,\"\",\"/\");\
+         window.__g3host={};\
+         try{{indexedDB.databases()}}catch(e){{}}</script>",
+        host.to_string().replace("</", "<\\/")
+    );
+    if let Some(wasm) = main_wasm(&html) {
+        head.push_str(&format!(
+            "<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" crossorigin>"
+        ));
+    }
+
+    Some(match html.find("<head>") {
+        Some(at) => format!("{}{head}{}", &html[..at + 6], &html[at + 6..]),
+        None => format!("{head}{html}"),
+    })
+}
+
+/// The wasm the page's loader fetches: dx writes it into the loader as `module_or_path:"<url>"`.
+fn main_wasm(index: &str) -> Option<String> {
+    let at = index.find("<script type=\"module\"")?;
+    let src = index[at..].split("src=\"").nth(1)?.split('"').next()?;
+    let loader = www::read(src.trim_start_matches("/./"))?;
+    let loader = String::from_utf8_lossy(&loader);
+    let wasm = loader
+        .split("module_or_path:\"")
+        .nth(1)?
+        .split('"')
+        .next()?;
+    wasm.ends_with(".wasm").then(|| wasm.to_string())
 }
 
 /// Headers that belong to one hop, or to the page's side, and never cross the proxy.

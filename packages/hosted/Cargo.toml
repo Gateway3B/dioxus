@@ -17,7 +17,7 @@ dioxus-desktop = { workspace = true, default-features = true }
 dioxus-fullstack = { workspace = true }
 dioxus-vdom = { workspace = true }
 axum = { workspace = true, features = ["tokio", "http1", "query"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time"] }
 futures-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
