@@ -142,7 +142,8 @@ impl CommandWithPlatformOverrides<BuildArgs> {
                 page_args.target = None;
                 page_args.device = None;
                 page_args.features.push("hosted-page".into());
-                let page = BuildRequest::new(&page_args, workspace.clone()).await?;
+                let mut page = BuildRequest::new(&page_args, workspace.clone()).await?;
+                page.is_hosted_page = true;
                 client.hosted_page = Some(page.root_dir());
                 Some(page)
             }

@@ -23,6 +23,7 @@ pub struct HostConfig {
     app_id: String,
     backend: String,
     startup: serde_json::Map<String, serde_json::Value>,
+    startup_fns: Vec<(String, StartupFn)>,
     routes: Option<axum::Router>,
     desktop: dioxus_desktop::Config,
 }
@@ -34,6 +35,7 @@ impl HostConfig {
             app_id: app_id.into(),
             backend: String::new(),
             startup: Default::default(),
+            startup_fns: Vec::new(),
             routes: None,
             desktop: dioxus_desktop::Config::new(),
         }
@@ -52,6 +54,18 @@ impl HostConfig {
         self
     }
 
+    /// A value the page reads at boot from `window.__g3host.app[key]`, taken when the page is
+    /// served rather than at launch: for state that can change while the host runs, such as the
+    /// system's dark mode after the page reloads.
+    pub fn with_startup_fn(
+        mut self,
+        key: impl Into<String>,
+        value: impl Fn() -> serde_json::Value + Send + Sync + 'static,
+    ) -> Self {
+        self.startup_fns.push((key.into(), Arc::new(value)));
+        self
+    }
+
     /// The app's own host routes. Give them paths under `/__<app>/`; requests carry the WebView's
     /// session like every other, and other origins are refused before they reach these.
     pub fn with_routes(mut self, routes: axum::Router) -> Self {
@@ -65,6 +79,9 @@ impl HostConfig {
         self
     }
 }
+
+/// A startup value taken when the page is served.
+pub(crate) type StartupFn = Arc<dyn Fn() -> serde_json::Value + Send + Sync>;
 
 static BACKEND: OnceLock<RwLock<String>> = OnceLock::new();
 
@@ -96,7 +113,8 @@ pub fn launch(config: HostConfig) -> ! {
     let state = Arc::new(server::State {
         origin: format!("http://127.0.0.1:{port}"),
         secret: secret.clone(),
-        startup: serde_json::Value::Object(config.startup),
+        startup: config.startup,
+        startup_fns: config.startup_fns,
         page: Default::default(),
     });
     let router = server::router(state, config.routes);

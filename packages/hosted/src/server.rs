@@ -25,9 +25,10 @@ const ABI_VERSION: u32 = 1;
 pub(crate) struct State {
     pub(crate) origin: String,
     pub(crate) secret: String,
-    pub(crate) startup: serde_json::Value,
-    /// The rendered index, once the first request built it; `None` when the bundle has none.
-    pub(crate) page: std::sync::OnceLock<Option<String>>,
+    pub(crate) startup: serde_json::Map<String, serde_json::Value>,
+    pub(crate) startup_fns: Vec<(String, crate::StartupFn)>,
+    /// The bundle's index, once the first request read it; `None` when the bundle has none.
+    pub(crate) page: std::sync::OnceLock<Option<Template>>,
 }
 
 pub(crate) fn router(state: Arc<State>, routes: Option<Router>) -> Router {
@@ -152,15 +153,19 @@ fn static_file(path: &str, bytes: Vec<u8>) -> Response {
         .expect("a valid file response")
 }
 
-/// The web build's index, with the startup state the page reads before its first render. Built
-/// once per launch: the bundle and the startup state do not change while the host runs.
+/// The web build's index, with the startup state the page reads before its first render. The
+/// bundle's part is read once per launch; the startup state is taken afresh for each load, since
+/// some of it (the system's dark mode) can change while the host runs.
 async fn index(state: &Arc<State>) -> Response {
     let page = {
         let state = state.clone();
-        tokio::task::spawn_blocking(move || state.page.get_or_init(|| render_index(&state)).clone())
-            .await
-            .ok()
-            .flatten()
+        tokio::task::spawn_blocking(move || {
+            let template = state.page.get_or_init(read_template).clone()?;
+            Some(render_index(&state, &template))
+        })
+        .await
+        .ok()
+        .flatten()
     };
     let Some(html) = page else {
         return (
@@ -177,36 +182,48 @@ async fn index(state: &Arc<State>) -> Response {
         .expect("a valid page response")
 }
 
-fn render_index(state: &State) -> Option<String> {
-    let html = String::from_utf8_lossy(&www::read("index.html")?).into_owned();
+/// The index split where the host's head goes, with the wasm preload already in the second half.
+#[derive(Clone)]
+pub(crate) struct Template {
+    before: String,
+    after: String,
+}
 
+fn read_template() -> Option<Template> {
+    let html = String::from_utf8_lossy(&www::read("index.html")?).into_owned();
+    // The wasm starts downloading with the page, not after the loader script has run.
+    let preload = main_wasm(&html)
+        .map(|wasm| format!("<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" crossorigin>"))
+        .unwrap_or_default();
+    let at = html.find("<head>").map(|at| at + 6).unwrap_or(0);
+    Some(Template {
+        before: html[..at].to_string(),
+        after: format!("{preload}{}", &html[at..]),
+    })
+}
+
+fn render_index(state: &State, template: &Template) -> String {
+    let mut app = state.startup.clone();
+    for (key, value) in &state.startup_fns {
+        app.insert(key.clone(), value());
+    }
     let host = serde_json::json!({
         "abi": ABI_VERSION,
         "platform": std::env::consts::OS,
-        "app": state.startup,
+        "app": app,
     });
     // Ahead of everything else in the head:
     // - the address becomes `/`, so the app's router never sees the enter URL;
     // - `__g3host`, read synchronously at boot (`</` cannot end the script early in JSON);
     // - IndexedDB's backing store starts opening now, in parallel with the wasm, instead of when
-    //   the app's first cached read asks for it;
-    // - the wasm starts downloading with the page, not after the loader script has run.
-    let mut head = format!(
+    //   the app's first cached read asks for it.
+    let head = format!(
         "<script>if(location.pathname==={ENTER_PATH:?})history.replaceState(null,\"\",\"/\");\
          window.__g3host={};\
          try{{indexedDB.databases()}}catch(e){{}}</script>",
         host.to_string().replace("</", "<\\/")
     );
-    if let Some(wasm) = main_wasm(&html) {
-        head.push_str(&format!(
-            "<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" crossorigin>"
-        ));
-    }
-
-    Some(match html.find("<head>") {
-        Some(at) => format!("{}{head}{}", &html[..at + 6], &html[at + 6..]),
-        None => format!("{head}{html}"),
-    })
+    format!("{}{head}{}", template.before, template.after)
 }
 
 /// The wasm the page's loader fetches: dx writes it into the loader as `module_or_path:"<url>"`.

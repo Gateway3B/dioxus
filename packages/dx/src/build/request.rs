@@ -271,6 +271,9 @@ pub(crate) struct BuildRequest {
     /// A hosted build's page (`dx build --hosted`): the web build's output directory, bundled as
     /// `www/` beside the host's assets. See G3-WASM-WEBVIEW.md.
     pub(crate) hosted_page: Option<PathBuf>,
+    /// This is a hosted app's page: built into `web-hosted/` rather than `web/`, so it never
+    /// replaces the plain web build a server deploys.
+    pub(crate) is_hosted_page: bool,
     pub(crate) using_dioxus_explicitly: bool,
     pub(crate) apple_entitlements: Option<PathBuf>,
     pub(crate) apple_team_id: Option<String>,
@@ -885,6 +888,7 @@ impl BuildRequest {
 
         Ok(Self {
             hosted_page: None,
+            is_hosted_page: false,
             features,
             renderer,
             bundle,
@@ -2673,7 +2677,10 @@ impl BuildRequest {
         self.internal_out_dir()
             .join(&self.main_target)
             .join(if self.release { "release" } else { "debug" })
-            .join(self.bundle.build_folder_name())
+            .join(match self.is_hosted_page {
+                true => format!("{}-hosted", self.bundle.build_folder_name()),
+                false => self.bundle.build_folder_name().to_string(),
+            })
     }
 
     pub(crate) fn platform_exe_name(&self) -> String {
