@@ -8,6 +8,11 @@ numbers are in Tawny's `docs/android-performance.md`. The prototype keeps an
 empty VirtualDom behind the window instead of `launch_host` without one, and
 `dx serve --hosted` is not built.
 
+2026-12-11: phase 1's gates pass on the OnePlus (Tawny's
+`docs/android-performance.md`): hosted is faster at every interaction, cold
+start is within 150 ms of native (+44 to +102 ms), and video plays through the
+host without stalls. Phase 2 (plugins) is next.
+
 ## Why
 
 A Dioxus mobile app today runs Rust natively and drives the page across the
