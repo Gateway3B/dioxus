@@ -21,6 +21,14 @@ on-phone resolving, export, the backend choice and device backend, the library
 move, the updater, and the per-device "Run in the WebView" setting. Left:
 a week of daily use on the phone, then phase 4 (`dx serve --hosted`, iOS).
 
+2026-12-11, phase 4 on Android: `dx serve --android --hosted` works on the
+phone emulator with Tawny (see "Developing"): the app opens while the page
+builds, RSX edits hot-reload on the device, and a Rust edit rebuilds and
+reloads the page with the session kept. Wasm hot patching is off by default
+(`--hot-patch` turns it on; Tawny's patch fails in subsecond, as on the web).
+Left for the Mac: iOS (`dx build/serve --ios --hosted`, the bundle's `www/`,
+the simulator's and a device's route to the devserver).
+
 ## Why
 
 A Dioxus mobile app today runs Rust natively and drives the page across the
@@ -241,6 +249,49 @@ size-optimised build.
   keep the screen from flashing while it loads.
 - **Target:** cold start within 150 ms of the native build on the phone.
 
+## Developing: `dx serve --hosted`
+
+`dx serve --android --hosted` is `dx serve --web` for the page, plus the host
+on the device:
+
+- dx serves the page (the web build with `hosted-page`) from its devserver,
+  with the same rebuilds, RSX hot reload and hot patches as the web.
+- dx builds the host once (`hosted-host`, no bundled `www/`), installs and
+  opens it, with `adb reverse` on the devserver port. The devserver address is
+  baked in as `DIOXUS_HOSTED_DEVSERVER`.
+- The host stays the page's origin (its storage, cookie and plugins are the
+  real ones). It forwards the page's files (`/`, `/assets`, `/wasm`, root
+  files) and the devtools socket (`/_dioxus`) to the devserver, and everything
+  else to the backend as in a release build. Its own window does not join the
+  devtools socket: it has no app of its own to reload.
+- Host code (`hosted-host` routes, plugins' host side) is built once: after
+  changing it, restart `dx serve`. Rebuilding the host on change, the way
+  fullstack rebuilds its server, comes with `#[host]` functions.
+
+## Updates
+
+Two things ship, and they update separately:
+
+- **The page** (wasm, JS, CSS: everything in `www/`) can be updated over the
+  air, the way Expo updates a JS bundle: the update server publishes a page
+  release beside the app releases, signed with the updater's minisign key
+  and marked with the host ABI it needs. The host downloads it into its data
+  directory, checks the signature and the ABI, and serves it from the next
+  launch, falling back to the bundled `www/` if it is missing or broken. A
+  page that needs a newer host (a new plugin, a new host route, a higher ABI)
+  is not offered to an older host; that change ships as an APK through the
+  existing updater.
+- **The host** (Rust and Kotlin/Swift) updates only as an app release: the
+  existing updater on a sideloaded Android build, the store elsewhere.
+- **The backend** is separate again, deployed as it is now. The page calls it
+  through the host's proxy, so its API must stay compatible with pages still
+  in the field, as with the web build today.
+
+Store rules allow this for interpreted code and web content (Apple's developer
+agreement on interpreted code, App Review 2.5.2,
+and Google's policy on code downloaded outside the store); wasm in a WebView
+is web content. Sideloaded builds have no such limit.
+
 ## Pieces and where they live
 
 | Piece | Where | Notes |
@@ -249,7 +300,7 @@ size-optimised build.
 | Host server: assets, secret, proxy, cookie jar, event socket, `__g3host` | this fork, new package `packages/hosted` (crate `dioxus-hosted`: axum + reqwest + dioxus-cookie), re-exported by `dioxus` under a `hosted` feature | Reads `www/` from the APK assets (AssetManager) or the iOS bundle. In the fork rather than a g3 crate because dx builds and bundles it, and `launch_host` sits next to it |
 | Plugin bridge | g3-native-plugins `hosted` feature | Wasm client + host router, per plugin |
 | Back on wasm | g3-route-transitions `hosted` | As above |
-| Bundling | dx: `dx build --android --hosted` and `dx serve --android --hosted`, from phase 1 | dx builds the web client (the app's web features plus `hosted-page`), puts its `public/` into the Android assets as `www/` (iOS: the bundle), then builds the host (mobile features plus `hosted-host`). dx has no combined build today (`cli/build.rs:71-74`); `--fullstack` already builds two targets, and `--hosted` follows that pattern with web + mobile. `serve` rebuilds the page on change and the host reloads the WebView; hot-patching is out of scope at first |
+| Bundling | dx: `dx build --android --hosted` and `dx serve --android --hosted`, from phase 1 | dx builds the web client (the app's web features plus `hosted-page`), puts its `public/` into the Android assets as `www/` (iOS: the bundle), then builds the host (mobile features plus `hosted-host`). dx has no combined build today (`cli/build.rs:71-74`); `--fullstack` already builds two targets, and `--hosted` follows that pattern with web + mobile. `serve` serves the page from the devserver; see "Developing" |
 | App extensions | each app, `host` module | Routes under `/__<app>/` plus startup values |
 
 ### Feature flags
@@ -348,6 +399,4 @@ loses.
   state, and the player resumes from the host's media session.
 - **Two builds per release:** web and host, built together by the recipe and
   then by dx. The host checks `__g3host`'s ABI version against the page.
-- **Later, not now:** the page could be updated over the air from the server
-  (signed with the updater's minisign key, checked against the host ABI).
-  Not part of this design.
+- **Over-the-air pages** must never strand a host: see "Updates".

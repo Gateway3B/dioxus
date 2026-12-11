@@ -13,6 +13,7 @@
 use std::net::TcpListener;
 use std::sync::{Arc, OnceLock, RwLock};
 
+mod dev;
 mod server;
 mod www;
 

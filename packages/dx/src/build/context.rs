@@ -27,6 +27,8 @@ pub struct BuildId(pub(crate) usize);
 impl BuildId {
     pub const PRIMARY: Self = Self(0);
     pub const SECONDARY: Self = Self(1);
+    /// A hosted app's native host, under `dx serve --hosted`, beside its page (the primary).
+    pub const HOSTED_HOST: Self = Self(2);
 }
 
 #[allow(clippy::large_enum_variant)]

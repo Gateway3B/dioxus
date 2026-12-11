@@ -14,7 +14,7 @@ use axum::{
 use dioxus_fullstack::reqwest;
 use futures_util::TryStreamExt;
 
-use crate::www;
+use crate::{dev, www};
 
 /// The cookie that proves a request comes from the app's own WebView.
 const SESSION_COOKIE: &str = "g3host";
@@ -35,6 +35,12 @@ pub(crate) fn router(state: Arc<State>, routes: Option<Router>) -> Router {
     let mut router = Router::new().route(ENTER_PATH, get(enter));
     if let Some(routes) = routes {
         router = router.merge(routes);
+    }
+    #[cfg(feature = "devtools")]
+    if dev::DEVSERVER.is_some() {
+        router = router
+            .route("/_dioxus", get(dev::socket))
+            .route("/_dioxus/{*rest}", get(dev::socket));
     }
     router
         .fallback(page_or_backend)
@@ -111,6 +117,16 @@ async fn page_or_backend(Extension(state): Extension<Arc<State>>, request: Reque
     let path = request.uri().path().to_string();
     let read = matches!(*request.method(), Method::GET | Method::HEAD);
 
+    if let Some(devserver) = dev::DEVSERVER {
+        if read && dev::is_page_path(&path) {
+            return dev::file(devserver, request).await;
+        }
+        if read && (path == "/" || path == "/index.html" || is_navigation(request.headers())) {
+            return index(&state).await;
+        }
+        return proxy(request).await;
+    }
+
     if read && path != "/" && path != "/index.html" {
         let file = tokio::task::spawn_blocking({
             let path = path.clone();
@@ -157,6 +173,18 @@ fn static_file(path: &str, bytes: Vec<u8>) -> Response {
 /// bundle's part is read once per launch; the startup state is taken afresh for each load, since
 /// some of it (the system's dark mode) can change while the host runs.
 async fn index(state: &Arc<State>) -> Response {
+    if let Some(devserver) = dev::DEVSERVER {
+        let Some(html) = dev::index(devserver).await else {
+            return (StatusCode::BAD_GATEWAY, "dx serve is not reachable.").into_response();
+        };
+        // No preload: the wasm changes name with every build, and dev builds are not timed.
+        let page = render_index(state, &template(html, String::new()));
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::from(page))
+            .expect("a valid page response");
+    }
     let page = {
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
@@ -195,11 +223,15 @@ fn read_template() -> Option<Template> {
     let preload = main_wasm(&html)
         .map(|wasm| format!("<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" crossorigin>"))
         .unwrap_or_default();
+    Some(template(html, preload))
+}
+
+fn template(html: String, preload: String) -> Template {
     let at = html.find("<head>").map(|at| at + 6).unwrap_or(0);
-    Some(Template {
+    Template {
         before: html[..at].to_string(),
         after: format!("{preload}{}", &html[at..]),
-    })
+    }
 }
 
 fn render_index(state: &State, template: &Template) -> String {

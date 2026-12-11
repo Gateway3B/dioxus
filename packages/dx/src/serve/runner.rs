@@ -1,6 +1,6 @@
 use super::{AppBuilder, ServeUpdate, WebServer};
 use crate::{
-    BuildArtifacts, BuildId, BuildMode, BuildTargets, BuilderUpdate, BundleFormat,
+    BuildArtifacts, BuildId, BuildMode, BuildRequest, BuildTargets, BuilderUpdate, BundleFormat,
     HotpatchModuleCache, Result, ServeArgs, TailwindCli, TraceSrc, Workspace,
     platform_override::CommandWithPlatformOverrides,
 };
@@ -23,7 +23,7 @@ use notify::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    net::{IpAddr, TcpListener},
+    net::{IpAddr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -45,6 +45,9 @@ pub(crate) struct AppServer {
 
     pub(crate) client: AppBuilder,
     pub(crate) server: Option<AppBuilder>,
+    /// `dx serve --hosted`: the native host, built and opened once by [`Self::initialize`]. The
+    /// client is then the hosted page, served like a web app, which the host loads from us.
+    pub(crate) hosted_host: Option<BuildRequest>,
 
     // Related to the filesystem watcher
     pub(crate) watcher: Box<dyn notify::Watcher>,
@@ -173,11 +176,19 @@ impl AppServer {
             server,
             page,
         } = target_args.into_targets().await?;
-        if page.is_some() {
-            bail!(
-                "`dx serve --hosted` is not built yet: use `dx build --hosted` and install the APK"
-            );
-        }
+
+        // A hosted app: we serve its page, with hot reload and patches as for the web, and the
+        // host on the device forwards the page's requests for it to us (`adb reverse` makes our
+        // port the device's own). The host does not bundle a page in this mode.
+        let (client, hosted_host) = match page {
+            Some(page) => {
+                let mut host = client;
+                host.hosted_page = None;
+                host.hosted_devserver = Some(format!("http://127.0.0.1:{devserver_port}"));
+                (page, Some(host))
+            }
+            None => (client, None),
+        };
 
         // All servers will end up behind us (the devserver) but on a different port
         // This is so we can serve a loading screen as well as devtools without anything particularly fancy
@@ -194,7 +205,12 @@ impl AppServer {
         let watch_fs = args.watch.unwrap_or(true);
         // Opt-in for fullstack apps, as `--hot-patch`'s help says: a patch there could leave
         // the dev server without a running backend. Client-only apps keep upstream's default.
-        let hotreload_mode = if args.hot_patch.unwrap_or(!fullstack) {
+        // Hosted pages too: a wasm patch that fails (an import subsecond does not provide)
+        // leaves the page on the device broken until the next full rebuild.
+        let hotreload_mode = if args
+            .hot_patch
+            .unwrap_or(!fullstack && hosted_host.is_none())
+        {
             HotReloadMode::Hotpatch
         } else {
             HotReloadMode::RsxOnly
@@ -222,6 +238,7 @@ impl AppServer {
             hotreload_mode,
             client,
             server,
+            hosted_host,
             open_browser,
             _wsl_file_poll_interval: wsl_file_poll_interval,
             always_on_top,
@@ -274,6 +291,39 @@ impl AppServer {
         if let Some(server) = self.server.as_mut() {
             server.start(build_mode, BuildId::SECONDARY);
         }
+
+        if let Some(host) = self.hosted_host.take() {
+            let devserver = SocketAddr::new(self.devserver_bind_ip, self.devserver_port);
+            tokio::spawn(async move {
+                if let Err(err) = Self::open_hosted_host(host, devserver).await {
+                    tracing::error!("The hosted app's host failed: {err:?}");
+                }
+            });
+        }
+    }
+
+    /// Build the hosted app's native host once and open it on the device. It changes far less
+    /// than the page; after changing host code, restart `dx serve`.
+    async fn open_hosted_host(host: BuildRequest, devserver: SocketAddr) -> Result<()> {
+        _ = host.start_simulators().await;
+        tracing::info!("Building the hosted app's host for {:?}", host.bundle);
+        let mut builder = AppBuilder::started(&host, BuildMode::Base, BuildId::HOSTED_HOST)?;
+        builder.finish_build().await?;
+        builder
+            .open(
+                devserver,
+                None,
+                None,
+                false,
+                false,
+                BuildId::HOSTED_HOST,
+                &[],
+            )
+            .await?;
+        tracing::info!("The hosted app is open; it loads its page from this server");
+        // The builder holds the device's log stream; keep it for as long as we serve.
+        std::future::pending::<()>().await;
+        Ok(())
     }
 
     /// The `BuildMode` that fresh/full rebuilds should start with under the current hotreload mode.
@@ -1691,6 +1741,10 @@ impl AppServer {
 
         let new_workspace = Workspace::reload().await?;
         let mut new_targets = self.target_args.clone().into_targets().await?;
+        // A hosted app's served client is its page; its host is not rebuilt here.
+        if let Some(page) = new_targets.page.take() {
+            new_targets.client = page;
+        }
 
         new_targets.client.session_cache_dir = preserved_client_session_cache;
         if let (Some(req), Some(dir)) =

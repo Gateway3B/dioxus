@@ -42,7 +42,9 @@ pub struct BuildArgs {
 
     /// Hosted mode for iOS and Android (G3-WASM-WEBVIEW.md): the app's web build runs inside the
     /// WebView, served by a native host. Builds the web client with the app's `hosted-page`
-    /// feature, bundles it as `www/`, and builds the mobile app with `hosted-host`. [default: false]
+    /// feature, bundles it as `www/`, and builds the mobile app with `hosted-host`. Under
+    /// `dx serve`, the page is served like a web app instead (hot reload and patches) and the
+    /// host on the device loads it from the devserver. [default: false]
     #[clap(long)]
     pub(crate) hosted: bool,
 

@@ -274,6 +274,8 @@ pub(crate) struct BuildRequest {
     /// This is a hosted app's page: built into `web-hosted/` rather than `web/`, so it never
     /// replaces the plain web build a server deploys.
     pub(crate) is_hosted_page: bool,
+    /// `dx serve --hosted`: the devserver the host loads its page from, as the device reaches it.
+    pub(crate) hosted_devserver: Option<String>,
     pub(crate) using_dioxus_explicitly: bool,
     pub(crate) apple_entitlements: Option<PathBuf>,
     pub(crate) apple_team_id: Option<String>,
@@ -889,6 +891,7 @@ impl BuildRequest {
         Ok(Self {
             hosted_page: None,
             is_hosted_page: false,
+            hosted_devserver: None,
             features,
             renderer,
             bundle,
@@ -1967,6 +1970,10 @@ impl BuildRequest {
         env_vars.push((PRODUCT_NAME_ENV.into(), product_name.clone()));
         if let Some(legacy) = legacy_env_name(PRODUCT_NAME_ENV) {
             env_vars.push((legacy.into(), product_name));
+        }
+
+        if let Some(devserver) = &self.hosted_devserver {
+            env_vars.push(("DIOXUS_HOSTED_DEVSERVER".into(), devserver.into()));
         }
 
         // If this is a release build, bake the base path and title into the binary with env vars.

@@ -54,6 +54,10 @@ impl App {
             .unwrap_or_else(|| EventLoopBuilder::<UserWindowEvent>::with_user_event().build());
 
         let tray_icon_show_window_on_click = cfg.tray_icon_show_window_on_click;
+        // A window that loads another page (a hosted app) has no app of its own to hot-reload:
+        // its page talks to the devserver itself.
+        #[cfg(all(feature = "devtools", debug_assertions))]
+        let has_own_app = cfg.window.start_url.is_none();
         let proxy = event_loop.create_proxy();
         let dom_waker = create_dom_waker(proxy.clone());
 
@@ -90,7 +94,9 @@ impl App {
 
         // Allow hotreloading to work - but only in debug mode
         #[cfg(all(feature = "devtools", debug_assertions))]
-        app.connect_hotreload();
+        if has_own_app {
+            app.connect_hotreload();
+        }
 
         #[cfg(debug_assertions)]
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]

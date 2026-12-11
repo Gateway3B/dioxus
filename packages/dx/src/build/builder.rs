@@ -1431,7 +1431,7 @@ impl AppBuilder {
 
             // Wait for device to be ready
             let cmd = Command::new(&adb)
-                .args(transport_id_args)
+                .args(&transport_id_args)
                 .arg("wait-for-device")
                 .arg("shell")
                 .arg(r#"while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done;"#)
@@ -1448,6 +1448,7 @@ impl AppBuilder {
 
             let port = devserver_socket.port();
             if let Err(e) = Command::new(&adb)
+                .args(&transport_id_args)
                 .arg("reverse")
                 .arg(format!("tcp:{port}"))
                 .arg(format!("tcp:{port}"))
@@ -1460,6 +1461,7 @@ impl AppBuilder {
             // Install
             // adb install -r app-debug.apk
             let res = Command::new(&adb)
+                .args(&transport_id_args)
                 .arg("install")
                 .arg("-r")
                 .arg(apk_path)
@@ -1472,6 +1474,7 @@ impl AppBuilder {
 
             // Clear the session cache dir on the device
             Command::new(&adb)
+                .args(&transport_id_args)
                 .arg("shell")
                 .arg("rm")
                 .arg("-rf")
@@ -1491,6 +1494,7 @@ impl AppBuilder {
 
             // Push the env file to the device
             Command::new(&adb)
+                .args(&transport_id_args)
                 .arg("push")
                 .arg(env_file)
                 .arg(dx_env::android_session_cache_dir().join(".env"))
@@ -1501,6 +1505,7 @@ impl AppBuilder {
             // adb shell am start -n dev.dioxus.main/dev.dioxus.main.MainActivity
             let activity_name = format!("{application_id}/dev.dioxus.main.MainActivity");
             let res = Command::new(&adb)
+                .args(&transport_id_args)
                 .arg("shell")
                 .arg("am")
                 .arg("start")

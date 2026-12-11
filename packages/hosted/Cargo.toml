@@ -18,11 +18,16 @@ dioxus-fullstack = { workspace = true }
 dioxus-vdom = { workspace = true }
 axum = { workspace = true, features = ["tokio", "http1", "query"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time"] }
-futures-util = { workspace = true }
+futures-util = { workspace = true, features = ["std", "sink"] }
+tokio-tungstenite = { workspace = true, optional = true, features = ["connect"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 getrandom = { workspace = true }
 tracing = { workspace = true }
+
+[features]
+# `dx serve --hosted`: forward the page's devtools socket to the devserver.
+devtools = ["axum/ws", "dep:tokio-tungstenite"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"
