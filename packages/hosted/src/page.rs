@@ -13,6 +13,15 @@ pub fn has_host() -> bool {
         .is_some_and(|host| host.is_object())
 }
 
+/// The host's operating system, which it writes into `window.__g3host.platform`.
+pub fn host_platform() -> Option<String> {
+    let window: JsValue = web_sys::window()?.into();
+    let host = js_sys::Reflect::get(&window, &"__g3host".into()).ok()?;
+    js_sys::Reflect::get(&host, &"platform".into())
+        .ok()?
+        .as_string()
+}
+
 /// Run the host function `name` with `args` (its arguments, as a tuple) and decode its answer.
 pub async fn call<T: DeserializeOwned>(name: &str, args: &impl Serialize) -> Result<T, HostError> {
     if !has_host() {

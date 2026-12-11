@@ -111,6 +111,19 @@ pub fn is_hosted() -> bool {
     true
 }
 
+/// The operating system the app runs on, as `std::env::consts::OS` names it (`"android"`,
+/// `"ios"`, `"windows"`, `"macos"`, `"linux"`): a native build's own, or a hosted page's
+/// host's. `None` in a plain browser, where there is no app. For choosing what to offer (a
+/// platform's sign-in, an install button's wording), not for markup a server renders.
+pub fn platform() -> Option<String> {
+    #[cfg(all(target_arch = "wasm32", feature = "page"))]
+    return page::host_platform();
+    #[cfg(all(target_arch = "wasm32", not(feature = "page")))]
+    return None;
+    #[cfg(not(target_arch = "wasm32"))]
+    Some(std::env::consts::OS.to_string())
+}
+
 /// A registered [`host`] function: its name, and how the host runs it on JSON arguments.
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 #[doc(hidden)]
