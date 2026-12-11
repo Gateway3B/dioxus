@@ -40,6 +40,12 @@ pub struct BuildArgs {
     )]
     pub(crate) force_sequential: Option<bool>,
 
+    /// Hosted mode for iOS and Android (G3-WASM-WEBVIEW.md): the app's web build runs inside the
+    /// WebView, served by a native host. Builds the web client with the app's `hosted-page`
+    /// feature, bundles it as `www/`, and builds the mobile app with `hosted-host`. [default: false]
+    #[clap(long)]
+    pub(crate) hosted: bool,
+
     /// Arguments for the build itself
     #[clap(flatten)]
     pub(crate) build_arguments: TargetArgs,
@@ -71,6 +77,8 @@ impl Anonymized for BuildArgs {
 pub struct BuildTargets {
     pub client: BuildRequest,
     pub server: Option<BuildRequest>,
+    /// A hosted build's page, the web build the client bundles. Built before the client.
+    pub page: Option<BuildRequest>,
 }
 
 impl CommandWithPlatformOverrides<BuildArgs> {
@@ -111,16 +119,45 @@ impl CommandWithPlatformOverrides<BuildArgs> {
         let client_args = &self.client.as_ref().unwrap_or(&self.shared).build_arguments;
 
         // Create the client build request
-        let client = BuildRequest::new(client_args, workspace.clone()).await?;
+        let hosted = self.shared.hosted;
+        let mut client = if hosted {
+            let mut host_args = client_args.clone();
+            host_args.features.push("hosted-host".into());
+            BuildRequest::new(&host_args, workspace.clone()).await?
+        } else {
+            BuildRequest::new(client_args, workspace.clone()).await?
+        };
+
+        // A hosted app's page: the same app built for the web, which the client bundles.
+        let page = match hosted {
+            false => None,
+            true => {
+                if !matches!(client.bundle, BundleFormat::Android | BundleFormat::Ios) {
+                    anyhow::bail!("--hosted builds an iOS or Android app: pass --android or --ios");
+                }
+                let mut page_args = client_args.clone();
+                page_args.platform = crate::Platform::Web;
+                page_args.renderer = None;
+                page_args.bundle = None;
+                page_args.target = None;
+                page_args.device = None;
+                page_args.features.push("hosted-page".into());
+                let page = BuildRequest::new(&page_args, workspace.clone()).await?;
+                client.hosted_page = Some(page.root_dir());
+                Some(page)
+            }
+        };
 
         // Create the server build request if needed
         let mut server = None;
         // `--fullstack false` wins over the `fullstack` feature: a phone build
         // of a fullstack app ships no server, and building one costs minutes.
-        let fullstack = self
-            .shared
-            .fullstack
-            .unwrap_or_else(|| client.fullstack_feature_enabled());
+        // A hosted app talks to a server that is already running; it ships none.
+        let fullstack = !hosted
+            && self
+                .shared
+                .fullstack
+                .unwrap_or_else(|| client.fullstack_feature_enabled());
         if fullstack || self.server.is_some() {
             match self.server.as_mut() {
                 Some(server_args) => {
@@ -152,7 +189,11 @@ impl CommandWithPlatformOverrides<BuildArgs> {
             }
         }
 
-        Ok(BuildTargets { client, server })
+        Ok(BuildTargets {
+            client,
+            server,
+            page,
+        })
     }
 
     pub async fn build(self) -> Result<StructuredOutput> {
@@ -165,6 +206,11 @@ impl CommandWithPlatformOverrides<BuildArgs> {
             false => BuildMode::Base,
         };
         let targets = self.into_targets().await?;
+
+        // The client bundles the page's output, so the page is built first.
+        if let Some(page) = &targets.page {
+            Self::build_client_inner(page, BuildMode::Base).await?;
+        }
 
         let build_client = Self::build_client_inner(&targets.client, mode.clone());
         let build_server = Self::build_server_inner(&targets.server, mode.clone(), ssg);

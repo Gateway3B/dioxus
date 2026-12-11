@@ -23,6 +23,7 @@ members = [
     "packages/web",
     "packages/ssr",
     "packages/desktop",
+    "packages/hosted",
     "packages/interpreter",
     "packages/liveview",
     "packages/autofmt",
@@ -143,6 +144,7 @@ dioxus-hooks = { path = "packages/hooks", version = "=0.8.0-alpha.4" }
 dioxus-web = { path = "packages/web", version = "=0.8.0-alpha.4", default-features = false }
 dioxus-ssr = { path = "packages/ssr", version = "=0.8.0-alpha.4", default-features = false }
 dioxus-desktop = { path = "packages/desktop", version = "=0.8.0-alpha.4", default-features = false }
+dioxus-hosted = { path = "packages/hosted", version = "=0.8.0-alpha.4" }
 dioxus-interpreter-js = { path = "packages/interpreter", version = "=0.8.0-alpha.4" }
 dioxus-liveview = { path = "packages/liveview", version = "=0.8.0-alpha.4" }
 dioxus-autofmt = { path = "packages/autofmt", version = "=0.8.0-alpha.4" }

@@ -268,6 +268,9 @@ pub(crate) struct BuildRequest {
     pub(crate) inject_loading_scripts: bool,
     pub(crate) custom_linker: Option<PathBuf>,
     pub(crate) base_path: Option<String>,
+    /// A hosted build's page (`dx build --hosted`): the web build's output directory, bundled as
+    /// `www/` beside the host's assets. See G3-WASM-WEBVIEW.md.
+    pub(crate) hosted_page: Option<PathBuf>,
     pub(crate) using_dioxus_explicitly: bool,
     pub(crate) apple_entitlements: Option<PathBuf>,
     pub(crate) apple_team_id: Option<String>,
@@ -881,6 +884,7 @@ impl BuildRequest {
         );
 
         Ok(Self {
+            hosted_page: None,
             features,
             renderer,
             bundle,
@@ -1581,9 +1585,32 @@ impl BuildRequest {
             _ = std::fs::remove_dir_all(self.wasm_bindgen_out_dir());
         }
 
+        if let Some(page) = &self.hosted_page {
+            self.bundle_hosted_page(page, &asset_dir)?;
+        }
+
         // Write the version file so we know what version of the optimizer we used
         self.write_app_manifest(assets).await?;
 
+        Ok(())
+    }
+
+    /// Copy a hosted build's page into `<assets>/www`, replacing the last one. The brotli copies
+    /// are left out: the host serves from the bundle, with no compression to negotiate.
+    fn bundle_hosted_page(&self, page: &Path, asset_dir: &Path) -> Result<()> {
+        let www = asset_dir.join("www");
+        _ = std::fs::remove_dir_all(&www);
+        for entry in walkdir::WalkDir::new(page) {
+            let entry = entry?;
+            let relative = entry.path().strip_prefix(page)?;
+            let to = www.join(relative);
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(&to)?;
+            } else if entry.path().extension().is_none_or(|ext| ext != "br") {
+                std::fs::copy(entry.path(), &to)?;
+            }
+        }
+        tracing::info!("Bundled the hosted page from {page:?}");
         Ok(())
     }
 
@@ -2198,19 +2225,22 @@ impl BuildRequest {
     ///
     /// It's not guaranteed that they're different from any other folder
     fn prepare_build_dir(&self, ctx: &BuildContext) -> Result<()> {
+        use std::collections::HashSet;
         use std::fs::{create_dir_all, remove_dir_all};
-        use std::sync::OnceLock;
+        use std::sync::Mutex;
 
-        static PRIMARY_INITIALIZED: OnceLock<Result<()>> = OnceLock::new();
-        static SECONDARY_INITIALIZED: OnceLock<Result<()>> = OnceLock::new();
+        // Once per output directory and process. Not once per build id: a hosted build makes
+        // two primary builds, the page and then the app, and each needs its own directory.
+        static INITIALIZED: Mutex<Option<HashSet<(bool, PathBuf)>>> = Mutex::new(None);
 
-        let initializer = if ctx.is_primary_build() {
-            &PRIMARY_INITIALIZED
-        } else {
-            &SECONDARY_INITIALIZED
-        };
+        let key = (ctx.is_primary_build(), self.root_dir());
+        let mut initialized = INITIALIZED.lock().unwrap_or_else(|e| e.into_inner());
+        let initialized = initialized.get_or_insert_with(HashSet::new);
+        if initialized.contains(&key) {
+            return Ok(());
+        }
 
-        let success = initializer.get_or_init(|| {
+        let result: Result<()> = (|| {
             if ctx.is_primary_build() {
                 _ = remove_dir_all(self.exe_dir());
             }
@@ -2237,11 +2267,12 @@ impl BuildRequest {
             }
 
             Ok(())
-        });
+        })();
 
-        if let Err(e) = success.as_ref() {
+        if let Err(e) = result {
             bail!("Failed to initialize build directory: {e}");
         }
+        initialized.insert(key);
 
         Ok(())
     }

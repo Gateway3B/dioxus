@@ -24,7 +24,7 @@ pub(crate) struct Check {
 impl Check {
     // Todo: check the entire crate
     pub(crate) async fn check(self) -> Result<StructuredOutput> {
-        let BuildTargets { client, server } = self.build_args.into_targets().await?;
+        let BuildTargets { client, server, .. } = self.build_args.into_targets().await?;
 
         match self.file {
             // Default to checking the project

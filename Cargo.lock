@@ -3063,6 +3063,7 @@ dependencies = [
  "dioxus-fullstack",
  "dioxus-fullstack-macro",
  "dioxus-history",
+ "dioxus-hosted",
  "dioxus-liveview",
  "dioxus-logger",
  "dioxus-native",
@@ -3604,6 +3605,26 @@ dependencies = [
  "tokio",
  "tracing",
  "web-sys",
+]
+
+[[package]]
+name = "dioxus-hosted"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "axum",
+ "dioxus-desktop",
+ "dioxus-fullstack",
+ "dioxus-vdom",
+ "futures-util",
+ "getrandom 0.3.4",
+ "jni 0.21.1",
+ "ndk",
+ "ndk-context",
+ "ndk-sys",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

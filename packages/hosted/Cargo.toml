@@ -1,0 +1,31 @@
+[package]
+name = "dioxus-hosted"
+version = { workspace = true }
+edition = "2024"
+description = "Run a Dioxus app's web build inside the mobile WebView, beside a native host"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DioxusLabs/dioxus/"
+keywords = ["dom", "ui", "gui", "react", "mobile"]
+rust-version = "1.85.0"
+
+# The g3 fork's hosted mode (G3-WASM-WEBVIEW.md): the WebView shows the app's
+# web build from a server on 127.0.0.1, and this crate is that server plus the
+# launch that points the WebView at it.
+
+[dependencies]
+dioxus-desktop = { workspace = true, default-features = true }
+dioxus-fullstack = { workspace = true }
+dioxus-vdom = { workspace = true }
+axum = { workspace = true, features = ["tokio", "http1", "query"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync"] }
+futures-util = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+getrandom = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+ndk = { version = "0.9.0" }
+ndk-sys = { version = "0.6.0" }
+ndk-context = { version = "0.1.1" }

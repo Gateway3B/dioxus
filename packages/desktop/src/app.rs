@@ -354,7 +354,7 @@ impl App {
         if let Err(err) = app_webview
             .desktop_context
             .webview
-            .load_url(crate::protocol::BASE_URI)
+            .load_url(&app_webview.start_url)
         {
             tracing::error!(
                 "Failed to reload the page after its web content process terminated: {err}"

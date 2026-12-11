@@ -38,7 +38,18 @@ impl Bundle {
         tracing::info!("Bundling project...");
 
         self.force_ios_bundle_device_target_if_needed()?;
-        let BuildTargets { client, server } = self.args.into_targets().await?;
+        let BuildTargets {
+            client,
+            server,
+            page,
+        } = self.args.into_targets().await?;
+
+        // A hosted app bundles its page, so the page is built first.
+        if let Some(page) = page.as_ref() {
+            AppBuilder::started(page, BuildMode::Base, BuildId::PRIMARY)?
+                .finish_build()
+                .await?;
+        }
 
         let client_artifacts = AppBuilder::started(&client, BuildMode::Base, BuildId::PRIMARY)?
             .finish_build()

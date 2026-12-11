@@ -117,6 +117,10 @@ pub use dioxus_desktop as desktop;
 #[cfg_attr(docsrs, doc(cfg(feature = "mobile")))]
 pub use dioxus_desktop as mobile;
 
+#[cfg(feature = "hosted")]
+#[cfg_attr(docsrs, doc(cfg(feature = "hosted")))]
+pub use dioxus_hosted as hosted;
+
 #[cfg(feature = "native")]
 #[cfg_attr(docsrs, doc(cfg(feature = "native")))]
 pub use dioxus_native as native;

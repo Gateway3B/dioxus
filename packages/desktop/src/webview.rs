@@ -308,12 +308,30 @@ fn android_handler_lock() -> std::sync::MutexGuard<'static, ()> {
     HANDLER_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `scheme://host[:port]` of a URL, or the URL itself when it has no path.
+fn url_origin(url: &str) -> &str {
+    let after_scheme = url.find("://").map(|i| i + 3).unwrap_or(0);
+    match url[after_scheme..].find(['/', '?', '#']) {
+        Some(end) => &url[..after_scheme + end],
+        None => url,
+    }
+}
+
 pub(crate) struct WebviewInstance {
     pub edits: WebviewEdits,
     pub desktop_context: DesktopContext,
     /// The page that last reported `initialize`, so a later page is a reload.
     pub(crate) initialized_page: Option<u32>,
     pub(crate) page_gate: Arc<PageLoadGate>,
+    /// The page the webview opens and reloads: the app's index, or a hosted app's server.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "ios")),
+        expect(
+            dead_code,
+            reason = "only WebKit reloads after its content process terminates"
+        )
+    )]
+    pub(crate) start_url: String,
 
     // Wry assumes the webcontext is alive for the lifetime of the webview.
     // We need to keep the webcontext alive, otherwise the webview will crash
@@ -489,6 +507,15 @@ impl WebviewInstance {
 
         let navigation_handler = cfg.navigation_handler.take();
         let page_gate = Arc::new(PageLoadGate::default());
+        let start_url = cfg
+            .start_url
+            .clone()
+            .unwrap_or_else(|| "dioxus://index.html/".to_string());
+        // A hosted app's pages are its server's: every URL of that origin stays in the webview.
+        let start_origin = cfg
+            .start_url
+            .as_deref()
+            .map(|url| url_origin(url).to_string());
 
         let mut webview = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_bounds(wry::Rect {
@@ -499,11 +526,17 @@ impl WebviewInstance {
                 )),
             })
             .with_transparent(cfg.window.window.transparent)
-            .with_url("dioxus://index.html/")
+            .with_url(&start_url)
             .with_ipc_handler(ipc_handler)
             .with_navigation_handler({
                 let page_gate = page_gate.clone();
                 move |var| {
+                    if let Some(origin) = start_origin.as_deref() {
+                        if url_origin(&var) == origin {
+                            return true;
+                        }
+                    }
+
                     // Serve the index and assets.
                     if var.starts_with("dioxus://")
                         || var.starts_with("http://dioxus.")
@@ -616,8 +649,10 @@ impl WebviewInstance {
         } else if cfg!(any(
             debug_assertions,
             not(any(target_os = "android", target_os = "ios"))
-        )) {
-            // in debug, we are okay with the reload menu showing and dev tool
+        )) || option_env!("DIOXUS_WEBVIEW_DEVTOOLS").is_some()
+        {
+            // in debug, we are okay with the reload menu showing and dev tool. A release build
+            // made for measuring sets `DIOXUS_WEBVIEW_DEVTOOLS` at compile time to keep them.
             webview = webview.with_devtools(true);
         }
 
@@ -686,6 +721,7 @@ impl WebviewInstance {
             desktop_context,
             initialized_page: None,
             page_gate,
+            start_url,
             _menu: menu,
             _web_context: web_context,
         }

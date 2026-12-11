@@ -168,7 +168,16 @@ impl AppServer {
         // Cargo.toml / Dioxus.toml edit invalidates feature resolution, profile flags, or any
         // other field cooked into a `BuildRequest` at startup. See `recreate_build_requests`.
         let stored_target_args = target_args.clone();
-        let BuildTargets { client, server } = target_args.into_targets().await?;
+        let BuildTargets {
+            client,
+            server,
+            page,
+        } = target_args.into_targets().await?;
+        if page.is_some() {
+            bail!(
+                "`dx serve --hosted` is not built yet: use `dx build --hosted` and install the APK"
+            );
+        }
 
         // All servers will end up behind us (the devserver) but on a different port
         // This is so we can serve a loading screen as well as devtools without anything particularly fancy

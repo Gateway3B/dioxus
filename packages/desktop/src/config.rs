@@ -84,6 +84,7 @@ pub struct WindowConfig {
     pub(crate) disable_file_drop_handler: bool,
     pub(crate) additional_windows_args: Option<String>,
     pub(crate) navigation_handler: Option<NavigationHandler>,
+    pub(crate) start_url: Option<String>,
 
     #[allow(clippy::type_complexity)]
     pub(crate) on_window: Option<Box<dyn FnMut(Arc<Window>, &mut VirtualDom) + 'static>>,
@@ -126,6 +127,7 @@ impl WindowConfig {
             on_window: None,
             additional_windows_args: None,
             navigation_handler: None,
+            start_url: None,
         }
     }
 
@@ -312,6 +314,16 @@ impl WindowConfig {
     /// Return true to allow navigation inside the webview, false to block.
     pub fn with_navigation_handler(mut self, f: impl Fn(&str) -> bool + 'static) -> Self {
         self.navigation_handler = Some(Box::new(f));
+        self
+    }
+
+    /// Load this page instead of the app's own `dioxus://` index.
+    ///
+    /// Used by a hosted app (`dioxus-hosted`), whose page is the app's web build served from a
+    /// local server: the webview opens that server, and every page of its origin stays in the
+    /// webview. Nothing else in the window renders, so the root component should render nothing.
+    pub fn with_start_url(mut self, url: impl Into<String>) -> Self {
+        self.start_url = Some(url.into());
         self
     }
 }
@@ -544,6 +556,12 @@ impl Config {
     /// Set a custom navigation handler for non-dioxus URLs.
     pub fn with_navigation_handler(mut self, f: impl Fn(&str) -> bool + 'static) -> Self {
         self.window = self.window.with_navigation_handler(f);
+        self
+    }
+
+    /// Load this page instead of the app's own index. See [`WindowConfig::with_start_url`].
+    pub fn with_start_url(mut self, url: impl Into<String>) -> Self {
+        self.window = self.window.with_start_url(url);
         self
     }
 }
