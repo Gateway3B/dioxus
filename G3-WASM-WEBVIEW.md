@@ -11,7 +11,15 @@ empty VirtualDom behind the window instead of `launch_host` without one, and
 2026-12-11: phase 1's gates pass on the OnePlus (Tawny's
 `docs/android-performance.md`): hosted is faster at every interaction, cold
 start is within 150 ms of native (+44 to +102 ms), and video plays through the
-host without stalls. Phase 2 (plugins) is next.
+host without stalls.
+
+2026-12-11, phases 2 and 3 built (checked on the phone emulator): the plugins
+cross to the host (g3-native-plugins `hosted-page`/`hosted-host`,
+g3-route-transitions `hosted`): Back, dark mode, the media session, deep
+links, clipboard, external links. Tawny's own features have host routes:
+on-phone resolving, export, the backend choice and device backend, the library
+move, the updater, and the per-device "Run in the WebView" setting. Left:
+a week of daily use on the phone, then phase 4 (`dx serve --hosted`, iOS).
 
 ## Why
 
