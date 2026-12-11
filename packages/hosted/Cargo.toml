@@ -18,7 +18,15 @@ dioxus-hosted-macro = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
-# host
+# page
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Window", "Headers", "RequestInit", "Response"] }
+
+# The host, only ever native: `host` on a wasm build (a workspace with every
+# feature on) turns nothing on.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dioxus-desktop = { workspace = true, default-features = true, optional = true }
 dioxus-fullstack = { workspace = true, optional = true }
 dioxus-vdom = { workspace = true, optional = true }
@@ -29,14 +37,6 @@ futures-util = { workspace = true, optional = true, features = ["std", "sink"] }
 getrandom = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 inventory = { workspace = true, optional = true }
-
-# page
-wasm-bindgen = { workspace = true, optional = true }
-wasm-bindgen-futures = { workspace = true, optional = true }
-js-sys = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["Window", "Headers", "RequestInit", "Response"] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio-tungstenite = { workspace = true, optional = true, features = ["connect"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

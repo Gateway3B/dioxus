@@ -6,6 +6,11 @@ use std::sync::{Arc, OnceLock, RwLock};
 use crate::server;
 
 /// What [`launch`] needs: the app's id (which fixes the port), the backend, and the app's extras.
+///
+/// Most apps never make one: `dioxus::launch` starts the host itself in a host build, with the
+/// app id dx builds in, the fullstack server URL as the backend, and the routes and startup
+/// values libraries register ([`HostRoutes`], [`HostStartup`]). Pass one through
+/// `LaunchBuilder::with_cfg` to add to them.
 pub struct HostConfig {
     app_id: String,
     backend: String,
@@ -14,6 +19,34 @@ pub struct HostConfig {
     routes: Option<axum::Router>,
     desktop: dioxus_desktop::Config,
 }
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self::new(app_id())
+    }
+}
+
+impl dioxus_vdom::LaunchConfig for HostConfig {}
+
+/// The app's bundle identifier, which dx builds into a host (`DIOXUS_HOSTED_APP_ID`).
+pub fn app_id() -> &'static str {
+    option_env!("DIOXUS_HOSTED_APP_ID").unwrap_or("dev.dioxus.app")
+}
+
+/// Routes a library mounts on every host, such as a plugin bridge. Register with
+/// `inventory::submit!(dioxus::hosted::HostRoutes(my_router))` (`dioxus::hosted::__private`
+/// re-exports `inventory`).
+pub struct HostRoutes(pub fn() -> axum::Router);
+
+inventory::collect!(HostRoutes);
+
+/// A value a library gives every page at load, under `window.__g3host.app[key]`.
+pub struct HostStartup {
+    pub key: &'static str,
+    pub value: fn() -> serde_json::Value,
+}
+
+inventory::collect!(HostStartup);
 
 impl HostConfig {
     /// `app_id` is the bundle identifier, such as `net.gateway3.tawny`.
@@ -83,12 +116,46 @@ pub fn set_backend(url: impl Into<String>) {
         url.trim_end_matches('/').to_string();
 }
 
-/// The backend the page's API requests go to now.
+/// The backend the page's API requests go to now: the one set here, or else the app's fullstack
+/// server URL (`dioxus::fullstack::set_server_url`), read on every request so the app can move
+/// it at run time.
 pub fn backend() -> String {
-    backend_slot()
+    let set = backend_slot()
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .clone()
+        .clone();
+    match set.is_empty() {
+        true => dioxus_fullstack::get_server_url()
+            .trim_end_matches('/')
+            .to_string(),
+        false => set,
+    }
+}
+
+/// The host build's `dioxus::launch`: start the host with the app's launch configs. A
+/// [`HostConfig`] among them is the base (else the default), and a desktop `Config` sets the
+/// window. Never returns.
+#[doc(hidden)]
+pub fn launch_with_configs(configs: Vec<Box<dyn std::any::Any>>) -> ! {
+    let mut host = None;
+    let mut window = None;
+    for config in configs {
+        let config = match config.downcast::<HostConfig>() {
+            Ok(config) => {
+                host = Some(*config);
+                continue;
+            }
+            Err(config) => config,
+        };
+        if let Ok(config) = config.downcast::<dioxus_desktop::Config>() {
+            window = Some(*config);
+        }
+    }
+    let mut host = host.unwrap_or_default();
+    if let Some(window) = window {
+        host.desktop = window;
+    }
+    launch(host)
 }
 
 /// Start the host server and show its page. Never returns.
@@ -97,14 +164,29 @@ pub fn launch(config: HostConfig) -> ! {
     let (listener, port) = bind(&config.app_id);
     let secret = new_secret();
 
+    // What libraries registered, then the app's own.
+    let mut startup_fns: Vec<(String, StartupFn)> = inventory::iter::<HostStartup>()
+        .map(|startup| {
+            (
+                startup.key.to_string(),
+                Arc::new(startup.value) as StartupFn,
+            )
+        })
+        .collect();
+    startup_fns.extend(config.startup_fns);
+    let routes = inventory::iter::<HostRoutes>()
+        .map(|routes| (routes.0)())
+        .chain(config.routes)
+        .reduce(axum::Router::merge);
+
     let state = Arc::new(server::State {
         origin: format!("http://127.0.0.1:{port}"),
         secret: secret.clone(),
         startup: config.startup,
-        startup_fns: config.startup_fns,
+        startup_fns,
         page: Default::default(),
     });
-    let router = server::router(state, config.routes);
+    let router = server::router(state, routes);
 
     std::thread::Builder::new()
         .name("dioxus-hosted".into())

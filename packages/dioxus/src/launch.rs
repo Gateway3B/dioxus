@@ -334,6 +334,15 @@ impl LaunchBuilder {
             }
         }
 
+        // Hosted mode: this build is the native host of the app's web build, which renders `app`
+        // in the WebView. The host serves it, with the app's launch configs (a desktop `Config`
+        // sets the window).
+        #[cfg(all(feature = "hosted", not(target_arch = "wasm32")))]
+        {
+            let _ = (app, contexts);
+            dioxus_hosted::launch_with_configs(configs);
+        }
+
         // If native is specified, we override the webview launcher
         #[cfg(feature = "native")]
         if matches!(platform, KnownPlatform::Native) {

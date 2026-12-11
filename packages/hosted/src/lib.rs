@@ -36,17 +36,17 @@ use std::fmt;
 /// thread-bound work into `spawn_blocking`.
 pub use dioxus_hosted_macro::host;
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod dev;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod host;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod server;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod www;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use axum;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use host::*;
 
 #[cfg(all(feature = "page", target_arch = "wasm32"))]
@@ -55,7 +55,7 @@ pub mod page;
 
 #[doc(hidden)]
 pub mod __private {
-    #[cfg(feature = "host")]
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     pub use inventory;
     pub use serde_json;
 }
@@ -112,19 +112,19 @@ pub fn is_hosted() -> bool {
 }
 
 /// A registered [`host`] function: its name, and how the host runs it on JSON arguments.
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 #[doc(hidden)]
 pub struct HostFn {
     pub name: &'static str,
     pub call: fn(Vec<u8>) -> HostFnFuture,
 }
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 #[doc(hidden)]
 pub type HostFnFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>;
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 inventory::collect!(HostFn);
 
 // The body of a `#[host]` function, chosen by how this crate was built rather than the app: the

@@ -1972,6 +1972,15 @@ impl BuildRequest {
             env_vars.push((legacy.into(), product_name));
         }
 
+        // A native build's bundle identifier: a hosted app's host fixes its port, and with it
+        // the page's storage, from it.
+        if !matches!(self.bundle, BundleFormat::Web | BundleFormat::Server) {
+            env_vars.push((
+                "DIOXUS_HOSTED_APP_ID".into(),
+                self.bundle_identifier().into(),
+            ));
+        }
+
         if let Some(devserver) = &self.hosted_devserver {
             env_vars.push(("DIOXUS_HOSTED_DEVSERVER".into(), devserver.into()));
         }
