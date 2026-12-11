@@ -40,11 +40,11 @@ pub struct BuildArgs {
     )]
     pub(crate) force_sequential: Option<bool>,
 
-    /// Hosted mode for iOS and Android (G3-WASM-WEBVIEW.md): the app's web build runs inside the
-    /// WebView, served by a native host. Builds the web client with the app's `hosted-page`
-    /// feature, bundles it as `www/`, and builds the mobile app with `hosted-host`. Under
-    /// `dx serve`, the page is served like a web app instead (hot reload and patches) and the
-    /// host on the device loads it from the devserver. [default: false]
+    /// Hosted mode (G3-WASM-WEBVIEW.md): the app's web build runs inside the WebView of a native
+    /// host, on Android, iOS, Windows, macOS or Linux. Builds the web client with the app's
+    /// `hosted-page` feature, bundles it as `www/`, and builds the app with `hosted-host`.
+    /// Under `dx serve`, the page is served like a web app instead (hot reload) and the host
+    /// loads it from the devserver. [default: false]
     #[clap(long)]
     pub(crate) hosted: bool,
 
@@ -134,8 +134,11 @@ impl CommandWithPlatformOverrides<BuildArgs> {
         let page = match hosted {
             false => None,
             true => {
-                if !matches!(client.bundle, BundleFormat::Android | BundleFormat::Ios) {
-                    anyhow::bail!("--hosted builds an iOS or Android app: pass --android or --ios");
+                if matches!(client.bundle, BundleFormat::Web | BundleFormat::Server) {
+                    anyhow::bail!(
+                        "--hosted builds a native app around the web build: pass --android, --ios, \
+                         --windows, --macos or --linux"
+                    );
                 }
                 let mut page_args = client_args.clone();
                 page_args.platform = crate::Platform::Web;

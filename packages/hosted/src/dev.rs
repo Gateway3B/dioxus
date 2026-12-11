@@ -92,7 +92,7 @@ pub(crate) async fn file(devserver: &str, request: Request) -> Response {
 }
 
 /// The devtools socket: the page's hot reloads and patches come down it, its logs go up.
-#[cfg(feature = "devtools")]
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 pub(crate) async fn socket(
     upgrade: axum::extract::ws::WebSocketUpgrade,
     uri: axum::http::Uri,

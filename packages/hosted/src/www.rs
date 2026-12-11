@@ -36,22 +36,16 @@ fn read_bundled(path: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// `www/` beside the executable (on iOS, under the bundle's `assets/`, where dx puts it), or the
-/// directory `DIOXUS_HOSTED_WWW` names (such as a web build's `public/`, for running the host on
-/// a desktop).
+/// `www/` under the bundle's `assets/`, where dx puts it (beside the executable on Windows and
+/// iOS, in `Resources` in a macOS app, under `lib/<app>` on Linux), or the directory
+/// `DIOXUS_HOSTED_WWW` names (such as a web build's `public/`, for running a host by hand).
 #[cfg(not(target_os = "android"))]
 fn read_bundled(path: &str) -> Option<Vec<u8>> {
-    let root = match std::env::var_os("DIOXUS_HOSTED_WWW") {
-        Some(www) => std::path::PathBuf::from(www),
-        None => {
-            let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-            match cfg!(target_os = "ios") {
-                true => dir.join("assets").join("www"),
-                false => dir.join("www"),
-            }
-        }
+    let file = match std::env::var_os("DIOXUS_HOSTED_WWW") {
+        Some(www) => std::path::PathBuf::from(www).join(path),
+        None => dioxus_asset_resolver::asset_path(format!("/assets/www/{path}")).ok()?,
     };
-    std::fs::read(root.join(path)).ok()
+    std::fs::read(file).ok()
 }
 
 pub(crate) fn mime(path: &str) -> &'static str {

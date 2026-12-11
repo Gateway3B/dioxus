@@ -117,8 +117,6 @@ pub use dioxus_desktop as desktop;
 #[cfg_attr(docsrs, doc(cfg(feature = "mobile")))]
 pub use dioxus_desktop as mobile;
 
-#[cfg(feature = "hosted")]
-#[cfg_attr(docsrs, doc(cfg(feature = "hosted")))]
 pub use dioxus_hosted as hosted;
 
 #[cfg(feature = "native")]
@@ -152,6 +150,9 @@ pub use dioxus_asset_resolver as asset_resolver;
 
 pub mod prelude {
     pub use dioxus_core::prelude::*;
+
+    #[doc(inline)]
+    pub use dioxus_hosted::{HostError, host};
 
     #[cfg(feature = "document")]
     #[cfg_attr(docsrs, doc(cfg(feature = "document")))]

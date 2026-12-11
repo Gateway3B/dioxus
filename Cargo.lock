@@ -3612,12 +3612,16 @@ name = "dioxus-hosted"
 version = "0.8.0-alpha.4"
 dependencies = [
  "axum",
+ "dioxus-asset-resolver",
  "dioxus-desktop",
  "dioxus-fullstack",
+ "dioxus-hosted-macro",
  "dioxus-vdom",
  "futures-util",
  "getrandom 0.3.4",
+ "inventory",
  "jni 0.21.1",
+ "js-sys",
  "ndk",
  "ndk-context",
  "ndk-sys",
@@ -3626,6 +3630,18 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "dioxus-hosted-macro"
+version = "0.8.0-alpha.4"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

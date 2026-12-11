@@ -18,7 +18,7 @@ dioxus-router = { workspace = true, optional = true }
 dioxus-timers = { workspace = true, optional = true }
 dioxus-web = { workspace = true, default-features = false, optional = true }
 dioxus-desktop = { workspace = true, default-features = true, optional = true }
-dioxus-hosted = { workspace = true, optional = true }
+dioxus-hosted = { workspace = true }
 dioxus-liveview = { workspace = true, optional = true }
 dioxus-native = { workspace = true, optional = true }
 dioxus-server = { workspace = true, default-features = true, optional = true }
@@ -59,7 +59,7 @@ signals = ["dioxus-core/signals", "dioxus-core/stores"]
 macro = ["dioxus-core/macro"]
 html = ["dioxus-core/html"]
 hooks = ["dioxus-core/hooks"]
-devtools = ["dep:dioxus-devtools", "dioxus-web?/devtools", "dioxus-hosted?/devtools"]
+devtools = ["dep:dioxus-devtools", "dioxus-web?/devtools", "dioxus-hosted/devtools"]
 mounted = ["dioxus-web?/mounted"]
 asset = ["dep:manganis", "dep:dioxus-asset-resolver", "dioxus-core/manganis_08"]
 document = ["dioxus-web?/document", "dioxus-core/document", "dep:dioxus-history"]
@@ -88,9 +88,12 @@ fullstack = [
 ]
 desktop = ["dep:dioxus-desktop", "dep:dioxus-cli-config", "dioxus-config-macro/desktop"]
 mobile = ["dep:dioxus-desktop", "dep:dioxus-cli-config", "dioxus-config-macro/mobile"]
-# The g3 fork's hosted mode: the web build in the mobile WebView, beside a native host
-# (G3-WASM-WEBVIEW.md). For the host build; dx `--hosted` turns it on.
-hosted = ["mobile", "dep:dioxus-hosted"]
+# The g3 fork's hosted mode: the web build in the platform's WebView, beside a native host
+# (G3-WASM-WEBVIEW.md). `hosted` is the host build, `hosted-page` the web build it serves;
+# an app's `hosted-host` and `hosted-page` features turn them on, and dx `--hosted` picks
+# those. `#[host]` functions and `dioxus::hosted` are in every build.
+hosted = ["dioxus-hosted/host"]
+hosted-page = ["dioxus-hosted/page"]
 web = [
   "dep:dioxus-web",
   "dioxus-fullstack?/web",

@@ -32,11 +32,13 @@ pub(crate) struct State {
 }
 
 pub(crate) fn router(state: Arc<State>, routes: Option<Router>) -> Router {
-    let mut router = Router::new().route(ENTER_PATH, get(enter));
+    let mut router = Router::new()
+        .route(ENTER_PATH, get(enter))
+        .route("/__host/fn/{*name}", axum::routing::post(host_fn));
     if let Some(routes) = routes {
         router = router.merge(routes);
     }
-    #[cfg(feature = "devtools")]
+    #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     if dev::DEVSERVER.is_some() {
         router = router
             .route("/_dioxus", get(dev::socket))
@@ -79,6 +81,25 @@ async fn guard(Extension(state): Extension<Arc<State>>, request: Request, next: 
     }
 
     next.run(request).await
+}
+
+/// A `#[host]` function, called by the page with its arguments as JSON.
+async fn host_fn(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(function) = inventory::iter::<crate::HostFn>().find(|function| function.name == name)
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            format!("The app has no host function {name}."),
+        )
+            .into_response();
+    };
+    match (function.call)(body.to_vec()).await {
+        Ok(answer) => ([(header::CONTENT_TYPE, "application/json")], answer).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -125,6 +146,12 @@ async fn page_or_backend(Extension(state): Extension<Arc<State>>, request: Reque
             return index(&state).await;
         }
         return proxy(request).await;
+    }
+
+    // A debug page's devtools socket: with no devserver it has nobody to talk to, and the
+    // backend must not answer for one.
+    if path.starts_with("/_dioxus") {
+        return StatusCode::NOT_FOUND.into_response();
     }
 
     if read && path != "/" && path != "/index.html" {

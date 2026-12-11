@@ -44,6 +44,15 @@ device). Left: a physical iPhone, Tawny's export on iOS, and the bridged
 plugin calls one by one on iOS (Back, the media session and background audio,
 deep links, clipboard).
 
+2026-12-11, hosted is the main way the g3 apps run, and desktop joins it:
+`dx build/serve --hosted` takes `--windows` (and `--macos`, `--linux`). The
+host finds `www/` through the asset resolver on every platform but Android, so
+it is wherever dx puts `assets/`. Tawny runs hosted on Windows (`dx build
+--windows --hosted`, and `dx serve` with RSX hot reload). `#[host]` functions
+replace hand-written host routes for app code (see "Host functions"), and
+g3-native-plugins' storage works on Windows and macOS. Next: port the other
+Dioxus apps.
+
 ## Why
 
 A Dioxus mobile app today runs Rust natively and drives the page across the
@@ -263,6 +272,43 @@ size-optimised build.
 - **First paint:** the existing native background color and first-paint head
   keep the screen from flashing while it loads.
 - **Target:** cold start within 150 ms of the native build on the phone.
+
+## Host functions: `#[host]`
+
+What a page cannot do itself (a file dialog, the phone's own resolver, a
+licence check against the machine) runs in the host. An app writes it once:
+
+```rust
+#[host]
+async fn set_hosted_mode(on: bool) -> Result<(), HostError> {
+    g3_native_plugins::KeyValueStore::new()
+        .set("app.hosted", if on { "on" } else { "off" })
+        .map_err(HostError::new)
+}
+```
+
+and calls it from any component, the same in every build:
+
+- **A hosted page** (wasm, `dioxus/hosted-page`): a `POST` to the host at
+  `/__host/fn/<module path>::<name>` with the arguments as JSON; the answer
+  comes back as `Result<T, HostError>`.
+- **The host** (`dioxus/hosted`): runs the body. `#[host]` registers the
+  function (`inventory`), and `dioxus::hosted::launch` mounts every one, so
+  there is no router to write.
+- **A native build that is not hosted**: runs the body directly.
+- **A plain browser**: `Err(HostError::unavailable())`; the body is not
+  compiled for wasm at all, so it can use native-only crates.
+
+Which branch runs is chosen by how `dioxus-hosted` was built (its `page` and
+`host` features, through helper `macro_rules!`), not by the app's feature
+names. `dioxus::hosted` is in every build for this; only its `host` part
+(axum, the WebView launch) and `page` part (fetch) are behind features.
+Arguments and the `Ok` value are owned, `Serialize` and `DeserializeOwned`,
+like server function arguments; the body's future is `Send`. `HostError`
+takes any `std::error::Error` through `?`, like `anyhow::Error`.
+
+Hand-written routes (`HostConfig::with_routes`) stay for what is not a call
+and an answer: a stream, or the plugins' event socket.
 
 ## Developing: `dx serve --hosted`
 
