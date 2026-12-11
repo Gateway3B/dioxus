@@ -1,6 +1,12 @@
 # Wasm in the WebView: design
 
-Status: design, 2026-12-10. Nothing here is built yet. The first app is Tawny.
+Status, 2026-12-10: phase 1 prototype built (e6e0f9e4c): `packages/hosted`,
+`Config::with_start_url`, and `dx build/bundle --hosted` for Android. Tawny runs
+hosted on the phone emulator: page, sign-in, session and video through the
+proxy work; plugins, back and the app's host routes do not exist yet. First
+numbers are in Tawny's `docs/android-performance.md`. The prototype keeps an
+empty VirtualDom behind the window instead of `launch_host` without one, and
+`dx serve --hosted` is not built.
 
 ## Why
 
