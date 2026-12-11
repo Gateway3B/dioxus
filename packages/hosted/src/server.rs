@@ -329,6 +329,15 @@ async fn proxy(request: Request) -> Response {
         .unwrap_or("/");
     let url = format!("{backend}{path}");
 
+    let websocket = request
+        .headers()
+        .get(header::UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    if websocket {
+        return proxy_websocket(request, url).await;
+    }
+
     let client = dioxus_fullstack::GLOBAL_REQUEST_CLIENT
         .get_or_init(dioxus_fullstack::ClientRequest::new_reqwest_client);
     let (parts, body) = request.into_parts();
@@ -369,6 +378,62 @@ async fn proxy(request: Request) -> Response {
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
+/// A WebSocket to the backend (a fullstack websocket server function, say): the page's
+/// handshake goes on through the native client, so the session cookie rides along as it does
+/// for every other request, and once the backend switches protocols the two connections are
+/// joined byte for byte. The backend's answer to the handshake is the page's, so nothing here
+/// speaks WebSocket itself.
+async fn proxy_websocket(mut request: Request, url: String) -> Response {
+    let client = dioxus_fullstack::GLOBAL_REQUEST_CLIENT
+        .get_or_init(dioxus_fullstack::ClientRequest::new_reqwest_client);
+    let page = hyper::upgrade::on(&mut request);
+
+    // An upgrade is HTTP/1.1's; the handshake headers (`upgrade`, `connection`,
+    // `sec-websocket-*`) go through, the page's own origin and cookies do not.
+    let mut outgoing = client.get(&url).version(axum::http::Version::HTTP_11);
+    for (name, value) in request.headers() {
+        let name = name.as_str();
+        if matches!(
+            name,
+            "host" | "origin" | "referer" | "cookie" | "content-length"
+        ) || name.starts_with("sec-fetch-")
+        {
+            continue;
+        }
+        outgoing = outgoing.header(name, value);
+    }
+    let answer = match outgoing.send().await {
+        Ok(answer) => answer,
+        Err(error) => {
+            tracing::warn!("dioxus-hosted: websocket {url} failed: {error}");
+            return (StatusCode::BAD_GATEWAY, "The server could not be reached.").into_response();
+        }
+    };
+    if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
+        let status = answer.status();
+        let body = answer.bytes().await.unwrap_or_default();
+        return (status, body).into_response();
+    }
+
+    let mut response = Response::builder().status(StatusCode::SWITCHING_PROTOCOLS);
+    for (name, value) in answer.headers() {
+        if name.as_str() != "set-cookie" {
+            response = response.header(name, value);
+        }
+    }
+    tokio::spawn(async move {
+        let (Ok(page), Ok(mut backend)) = (page.await, answer.upgrade().await) else {
+            tracing::warn!("dioxus-hosted: websocket {url} could not be joined");
+            return;
+        };
+        let mut page = hyper_util::rt::TokioIo::new(page);
+        let _ = tokio::io::copy_bidirectional(&mut page, &mut backend).await;
+    });
+    response
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
 fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
@@ -383,4 +448,55 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        Router,
+        extract::ws::{Message, WebSocketUpgrade},
+        routing::get,
+    };
+    use futures_util::{SinkExt, StreamExt};
+
+    async fn serve(router: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("127.0.0.1:{}", address.port())
+    }
+
+    /// A page's WebSocket reaches the backend through the proxy, both ways.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn websockets_reach_the_backend() {
+        dioxus_fullstack::install_default_crypto_provider();
+        let backend = serve(Router::new().route(
+            "/api/echo",
+            get(|upgrade: WebSocketUpgrade| async move {
+                upgrade.on_upgrade(|mut socket| async move {
+                    while let Some(Ok(Message::Text(text))) = socket.recv().await {
+                        let reply = format!("echo {}", text.as_str());
+                        if socket.send(Message::Text(reply.into())).await.is_err() {
+                            return;
+                        }
+                    }
+                })
+            }),
+        ))
+        .await;
+        crate::set_backend(format!("http://{backend}"));
+        let host = serve(Router::new().fallback(super::proxy)).await;
+
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{host}/api/echo"))
+            .await
+            .expect("the proxy upgrades the page's socket");
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                "hello".into(),
+            ))
+            .await
+            .unwrap();
+        let reply = socket.next().await.unwrap().unwrap();
+        assert_eq!(reply.into_text().unwrap().as_str(), "echo hello");
+    }
 }

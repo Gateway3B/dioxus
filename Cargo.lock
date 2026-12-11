@@ -3619,6 +3619,8 @@ dependencies = [
  "dioxus-vdom",
  "futures-util",
  "getrandom 0.3.4",
+ "hyper",
+ "hyper-util",
  "inventory",
  "jni 0.21.1",
  "js-sys",
