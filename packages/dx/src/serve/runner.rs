@@ -23,7 +23,7 @@ use notify::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    net::{IpAddr, SocketAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -178,13 +178,20 @@ impl AppServer {
         } = target_args.into_targets().await?;
 
         // A hosted app: we serve its page, with hot reload and patches as for the web, and the
-        // host on the device forwards the page's requests for it to us (`adb reverse` makes our
-        // port the device's own). The host does not bundle a page in this mode.
+        // host on the device forwards the page's requests for it to us. On Android `adb reverse`
+        // makes our port the device's own, and the iOS simulator shares this machine's network,
+        // so both reach us on 127.0.0.1. An iPhone reaches us over the local network, at this
+        // machine's address. The host does not bundle a page in this mode.
         let (client, hosted_host) = match page {
             Some(page) => {
                 let mut host = client;
                 host.hosted_page = None;
-                host.hosted_devserver = Some(format!("http://127.0.0.1:{devserver_port}"));
+                let devserver_host =
+                    match host.bundle == BundleFormat::Ios && host.device_name.is_some() {
+                        true => Self::hosted_lan_address(devserver_bind_ip)?,
+                        false => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    };
+                host.hosted_devserver = Some(format!("http://{devserver_host}:{devserver_port}"));
                 (page, Some(host))
             }
             None => (client, None),
@@ -300,6 +307,22 @@ impl AppServer {
                 }
             });
         }
+    }
+
+    /// The address an iPhone reaches this devserver at, for a hosted app's host. The devserver
+    /// must listen on the network for that (`--addr 0.0.0.0`); it never does unless asked.
+    fn hosted_lan_address(bind_ip: IpAddr) -> Result<IpAddr> {
+        if bind_ip.is_loopback() {
+            bail!(
+                "A hosted app on an iPhone loads its page from this devserver over the local \
+                 network: pass `--addr 0.0.0.0` (or this machine's address) to `dx serve`"
+            );
+        }
+        if !bind_ip.is_unspecified() {
+            return Ok(bind_ip);
+        }
+        super::server::resolve_local_ip()
+            .context("Could not find this machine's local network address for the iPhone")
     }
 
     /// Build the hosted app's native host once and open it on the device. It changes far less

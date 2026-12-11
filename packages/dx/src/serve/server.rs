@@ -438,7 +438,7 @@ impl WebServer {
 ///
 /// Connects a UDP socket to a public address (no traffic is sent) and reads back the local address
 /// the OS selected. Returns `None` if the lookup fails (e.g. no network connectivity).
-fn resolve_local_ip() -> Option<IpAddr> {
+pub(crate) fn resolve_local_ip() -> Option<IpAddr> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("8.8.8.8:80").ok()?;
     Some(socket.local_addr().ok()?.ip())

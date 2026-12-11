@@ -29,6 +29,21 @@ reloads the page with the session kept. Wasm hot patching is off by default
 Left for the Mac: iOS (`dx build/serve --ios --hosted`, the bundle's `www/`,
 the simulator's and a device's route to the devserver).
 
+2026-12-11, iOS on the simulator (iPhone 16 Plus, iOS 18.6): `dx build --ios
+--hosted` and `dx serve --ios --hosted` work with Tawny. The host reads the
+page from `www/` under the app bundle's `assets/`, where dx puts it; the
+simulator shares the Mac's network, so the host reaches the devserver at
+127.0.0.1 as Android does through `adb reverse`. Checked: the page through the
+proxy (feed, search, a guest session), video playback through the proxy, a
+link out to Safari (through the navigation handler), RSX hot reload on the
+simulator, and that Settings offers no on-phone resolving there.
+g3-native-plugins' `hosted-host` now builds for iOS too. An iPhone reaches the
+devserver over the local network: `dx serve --ios --hosted --device <name>
+--addr 0.0.0.0` gives the host this Mac's address (built, not yet tried on a
+device). Left: a physical iPhone, Tawny's export on iOS, and the bridged
+plugin calls one by one on iOS (Back, the media session and background audio,
+deep links, clipboard).
+
 ## Why
 
 A Dioxus mobile app today runs Rust natively and drives the page across the
@@ -257,8 +272,11 @@ on the device:
 - dx serves the page (the web build with `hosted-page`) from its devserver,
   with the same rebuilds, RSX hot reload and hot patches as the web.
 - dx builds the host once (`hosted-host`, no bundled `www/`), installs and
-  opens it, with `adb reverse` on the devserver port. The devserver address is
-  baked in as `DIOXUS_HOSTED_DEVSERVER`.
+  opens it. The devserver address is baked in as `DIOXUS_HOSTED_DEVSERVER`:
+  `127.0.0.1` on Android (with `adb reverse` on the devserver port) and on
+  the iOS simulator (which shares this machine's network); this machine's
+  local network address for an iPhone (`--device`), which needs the devserver
+  listening there (`--addr 0.0.0.0`).
 - The host stays the page's origin (its storage, cookie and plugins are the
   real ones). It forwards the page's files (`/`, `/assets`, `/wasm`, root
   files) and the devtools socket (`/_dioxus`) to the devserver, and everything

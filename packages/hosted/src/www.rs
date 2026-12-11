@@ -36,13 +36,20 @@ fn read_bundled(path: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// `www/` beside the executable, or the directory `DIOXUS_HOSTED_WWW` names (such as a web
-/// build's `public/`, for running the host on a desktop).
+/// `www/` beside the executable (on iOS, under the bundle's `assets/`, where dx puts it), or the
+/// directory `DIOXUS_HOSTED_WWW` names (such as a web build's `public/`, for running the host on
+/// a desktop).
 #[cfg(not(target_os = "android"))]
 fn read_bundled(path: &str) -> Option<Vec<u8>> {
     let root = match std::env::var_os("DIOXUS_HOSTED_WWW") {
         Some(www) => std::path::PathBuf::from(www),
-        None => std::env::current_exe().ok()?.parent()?.join("www"),
+        None => {
+            let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+            match cfg!(target_os = "ios") {
+                true => dir.join("assets").join("www"),
+                false => dir.join("www"),
+            }
+        }
     };
     std::fs::read(root.join(path)).ok()
 }
