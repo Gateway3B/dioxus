@@ -165,6 +165,11 @@ async fn page_or_backend(Extension(state): Extension<Arc<State>>, request: Reque
         if let Some(bytes) = file {
             return static_file(&path, bytes);
         }
+        // The WebView asks for a root icon on every load; one the web build lacks is not the
+        // backend's to answer, and asking it only logs a failed request when there is none.
+        if path == "/favicon.ico" {
+            return StatusCode::NOT_FOUND.into_response();
+        }
     }
 
     if read && is_navigation(request.headers()) {
