@@ -22,6 +22,19 @@ pub fn host_platform() -> Option<String> {
         .as_string()
 }
 
+/// `window.__g3host.app[key]`, decoded.
+pub fn startup_value<T: DeserializeOwned>(key: &str) -> Option<T> {
+    let window: JsValue = web_sys::window()?.into();
+    let host = js_sys::Reflect::get(&window, &"__g3host".into()).ok()?;
+    let app = js_sys::Reflect::get(&host, &"app".into()).ok()?;
+    let value = js_sys::Reflect::get(&app, &key.into()).ok()?;
+    if value.is_undefined() {
+        return None;
+    }
+    let json = js_sys::JSON::stringify(&value).ok()?.as_string()?;
+    serde_json::from_str(&json).ok()
+}
+
 /// Run the host function `name` with `args` (its arguments, as a tuple) and decode its answer.
 pub async fn call<T: DeserializeOwned>(name: &str, args: &impl Serialize) -> Result<T, HostError> {
     if !has_host() {

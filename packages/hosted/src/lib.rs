@@ -124,6 +124,21 @@ pub fn platform() -> Option<String> {
     Some(std::env::consts::OS.to_string())
 }
 
+/// A value the host gave the page at boot with `HostConfig::with_startup_value` or
+/// `with_startup_fn`, read synchronously from `window.__g3host.app[key]`: what a first render
+/// needs before any [`host`] function could answer (a data folder, a mode). `None` when the page
+/// has no host, the key is missing or it does not decode as `T`, and always in a native build,
+/// which reads the same state directly.
+pub fn startup_value<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
+    #[cfg(all(target_arch = "wasm32", feature = "page"))]
+    return page::startup_value(key);
+    #[cfg(not(all(target_arch = "wasm32", feature = "page")))]
+    {
+        let _ = key;
+        None
+    }
+}
+
 /// A registered [`host`] function: its name, and how the host runs it on JSON arguments.
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 #[doc(hidden)]
