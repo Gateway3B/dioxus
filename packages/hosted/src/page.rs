@@ -35,6 +35,20 @@ pub fn startup_value<T: DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_str(&json).ok()
 }
 
+/// Tell the host the page's first render is done, which keeps an over-the-air page it installed
+/// (`pages` on the host). Once per page load; nothing in a plain browser.
+pub fn report_ready() {
+    if !has_host() {
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    let _ = window.fetch_with_str_and_init("/__g3/ready", &init);
+}
+
 /// Run the host function `name` with `args` (its arguments, as a tuple) and decode its answer.
 pub async fn call<T: DeserializeOwned>(name: &str, args: &impl Serialize) -> Result<T, HostError> {
     if !has_host() {

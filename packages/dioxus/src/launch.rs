@@ -334,6 +334,11 @@ impl LaunchBuilder {
             }
         }
 
+        // A hosted page reports its first render to its host, which keeps an over-the-air page
+        // only once it has come up.
+        #[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+        let app = hosted_page_root(app);
+
         // Hosted mode: this build is the native host of the app's web build, which renders `app`
         // in the WebView. The host serves it, with the app's launch configs (a desktop `Config`
         // sets the window).
@@ -390,4 +395,18 @@ impl LaunchBuilder {
             "No platform feature enabled. Please enable one of the following features: liveview, desktop, mobile, web, tui, fullstack to use the launch API."
         )
     }
+}
+
+/// `app`, reporting to the host once its first render is done (`dioxus_hosted::page::report_ready`).
+/// The report comes after `app` has rendered, so a page that fails on the way never sends it.
+#[cfg(all(feature = "hosted-page", target_arch = "wasm32"))]
+fn hosted_page_root(app: fn() -> Element) -> fn() -> Element {
+    static APP: std::sync::OnceLock<fn() -> Element> = std::sync::OnceLock::new();
+    let _ = APP.set(app);
+    fn root() -> Element {
+        let element = (APP.get().expect("the app is set at launch"))();
+        crate::dioxus_vdom::use_hook(dioxus_hosted::page::report_ready);
+        element
+    }
+    root
 }

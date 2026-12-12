@@ -1,16 +1,21 @@
-//! The web build's files, which dx puts in the bundle under `www/`.
+//! The web build's files: an installed over-the-air page's (`pages`), or else the ones dx puts
+//! in the bundle under `www/`.
 
-/// The bytes of `www/<path>`, or `None` when the bundle has no such file.
+/// The bytes of `<path>` in the page this launch serves, or `None` when it has no such file. An
+/// installed page is served whole: a file it lacks is not taken from the bundle's.
 pub(crate) fn read(path: &str) -> Option<Vec<u8>> {
     let path = path.trim_start_matches('/');
-    if path.is_empty() || path.split('/').any(|part| part == "..") {
+    if path.is_empty() || path.split(['/', '\\']).any(|part| part == "..") {
         return None;
     }
-    read_bundled(path)
+    match crate::pages::read(path) {
+        Some(installed) => installed,
+        None => read_bundled(path),
+    }
 }
 
 #[cfg(target_os = "android")]
-fn read_bundled(path: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_bundled(path: &str) -> Option<Vec<u8>> {
     use std::ptr::NonNull;
 
     let ctx = ndk_context::android_context();
@@ -40,7 +45,7 @@ fn read_bundled(path: &str) -> Option<Vec<u8>> {
 /// iOS, in `Resources` in a macOS app, under `lib/<app>` on Linux), or the directory
 /// `DIOXUS_HOSTED_WWW` names (such as a web build's `public/`, for running a host by hand).
 #[cfg(not(target_os = "android"))]
-fn read_bundled(path: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_bundled(path: &str) -> Option<Vec<u8>> {
     let file = match std::env::var_os("DIOXUS_HOSTED_WWW") {
         Some(www) => std::path::PathBuf::from(www).join(path),
         None => dioxus_asset_resolver::asset_path(format!("/assets/www/{path}")).ok()?,

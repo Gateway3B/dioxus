@@ -161,6 +161,7 @@ pub fn launch_with_configs(configs: Vec<Box<dyn std::any::Any>>) -> ! {
 /// Start the host server and show its page. Never returns.
 pub fn launch(config: HostConfig) -> ! {
     set_backend(config.backend.clone());
+    crate::pages::startup();
     let (listener, port) = bind(&config.app_id);
     let secret = new_secret();
 

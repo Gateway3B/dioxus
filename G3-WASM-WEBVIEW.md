@@ -336,17 +336,42 @@ on the device:
 
 Two things ship, and they update separately:
 
-- **The page** (wasm, JS, CSS: everything in `www/`) can be updated over the
-  air, the way Expo updates a JS bundle: the update server publishes a page
-  release beside the app releases, signed with the updater's minisign key
-  and marked with the host ABI it needs. The host downloads it into its data
-  directory, checks the signature and the ABI, and serves it from the next
-  launch, falling back to the bundled `www/` if it is missing or broken. A
-  page that needs a newer host (a new plugin, a new host route, a higher ABI)
-  is not offered to an older host; that change ships as an APK through the
-  existing updater.
+- **The page** (wasm, JS, CSS: everything in `www/`) updates over the air,
+  the way Expo updates a JS bundle. Built 2026-12-12:
+  - **Publishing.** A release lists one page per platform under `pages` in
+    its update feed, beside the app's `platforms`: `{version, abi, host_min,
+    url, signature}`. The page is zipped by `releases/scripts/page-archive.mjs`
+    from `target/dx/<app>/release/web-hosted/public` and signed with the
+    updater's minisign key. `publish-local.mjs --page <target>=<zip>
+    --page-abi <n>` adds pages to a full release; their `host_min` is the
+    release's own version, so they reach no older host. `--page-only`
+    publishes pages alone, for the hosts of the current release.
+  - **Fetching** is g3-native-plugins' updater (`updater/page.rs`, built with
+    `hosted-host`). After each check it looks for a page for its platform
+    that has this host's `abi` (`dioxus_hosted::pages::ABI`) and a `host_min`
+    the host meets, is newer than both the host's version and the installed
+    page, and was not rejected before. It downloads the page, verifies the
+    signature, and hands it to `dioxus_hosted::pages::install`. Nothing asks
+    the user.
+  - **Keeping** is `packages/hosted/src/pages.rs`. The page is unpacked into
+    the app's data directory (`<data>/dioxus-hosted/pages/page-<version>`)
+    and served from the next launch, whole: a file it lacks is not taken
+    from the bundle. Once its first render is done, the page posts
+    `/__g3/ready` (`dioxus` wraps the root of a `hosted-page` build). A page
+    that has not reported in after two launches is rejected, and the bundled
+    page is served again. A new host drops every installed page; hosts are
+    told apart by their bundled `index.html`, which names the build's hashed
+    files. `__g3host.page` tells the page which installed page it is, or is
+    `null`.
+  - **What `abi` and `host_min` guard.** `abi` covers the page-host protocol
+    in this crate. Everything app-specific (a new `#[host]` function, host
+    route, plugin or native library) is guarded by `host_min`: a page goes
+    only to hosts at least as new as the release it was built against. A
+    page-only release is therefore for changes to the page alone.
 - **The host** (Rust and Kotlin/Swift) updates only as an app release: the
-  existing updater on a sideloaded Android build, the store elsewhere.
+  existing updater on a sideloaded Android build or a Windows install, the
+  store elsewhere. Store builds do not configure the updater today, so they
+  take no page updates yet.
 - **The backend** is separate again, deployed as it is now. The page calls it
   through the host's proxy, so its API must stay compatible with pages still
   in the field, as with the web build today.

@@ -40,6 +40,8 @@ inventory = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, optional = true, features = ["tokio"] }
 tokio-tungstenite = { workspace = true, optional = true, features = ["connect"] }
+# Over-the-air pages arrive zipped.
+zip = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21.1", optional = true }
@@ -69,6 +71,7 @@ host = [
   "dep:inventory",
   "dep:hyper",
   "dep:hyper-util",
+  "dep:zip",
   "dep:jni",
   "dep:ndk",
   "dep:ndk-sys",

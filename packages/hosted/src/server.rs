@@ -19,8 +19,7 @@ use crate::{dev, www};
 /// The cookie that proves a request comes from the app's own WebView.
 const SESSION_COOKIE: &str = "g3host";
 const ENTER_PATH: &str = "/__g3/enter";
-/// Bumped when the page and the host stop understanding each other.
-const ABI_VERSION: u32 = 1;
+const READY_PATH: &str = "/__g3/ready";
 
 pub(crate) struct State {
     pub(crate) origin: String,
@@ -34,7 +33,8 @@ pub(crate) struct State {
 pub(crate) fn router(state: Arc<State>, routes: Option<Router>) -> Router {
     let mut router = Router::new()
         .route(ENTER_PATH, get(enter))
-        .route("/__host/fn/{*name}", axum::routing::post(host_fn));
+        .route("/__host/fn/{*name}", axum::routing::post(host_fn))
+        .route(READY_PATH, axum::routing::post(ready));
     if let Some(routes) = routes {
         router = router.merge(routes);
     }
@@ -100,6 +100,14 @@ async fn host_fn(
         Ok(answer) => ([(header::CONTENT_TYPE, "application/json")], answer).into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
     }
+}
+
+/// The page's first render is done: an installed over-the-air page has come up (`pages`).
+async fn ready() -> StatusCode {
+    tokio::task::spawn_blocking(crate::pages::mark_ready)
+        .await
+        .ok();
+    StatusCode::NO_CONTENT
 }
 
 #[derive(serde::Deserialize)]
@@ -272,8 +280,9 @@ fn render_index(state: &State, template: &Template) -> String {
         app.insert(key.clone(), value());
     }
     let host = serde_json::json!({
-        "abi": ABI_VERSION,
+        "abi": crate::pages::ABI,
         "platform": std::env::consts::OS,
+        "page": crate::pages::serving(),
         "app": app,
     });
     // Ahead of everything else in the head:
