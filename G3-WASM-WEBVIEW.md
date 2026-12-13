@@ -366,8 +366,13 @@ Two things ship, and they update separately:
   - **What `abi` and `host_min` guard.** `abi` covers the page-host protocol
     in this crate. Everything app-specific (a new `#[host]` function, host
     route, plugin or native library) is guarded by `host_min`: a page goes
-    only to hosts at least as new as the release it was built against. A
-    page-only release is therefore for changes to the page alone.
+    only to hosts at least as new as `host_min`. The publisher sets it from a
+    fingerprint of the native side (`releases/scripts/host-fingerprint.mjs`:
+    the protocol, the app's host-side sources and manifest, and the locked
+    shared crates with a host side). While the fingerprint stays the same,
+    each release's page keeps the previous page's `host_min`, so installs of
+    earlier releases take it over the air. A changed fingerprint starts again
+    at the release's own version, and a page-only release is refused.
 - **The host** (Rust and Kotlin/Swift) updates only as an app release: the
   existing updater on a sideloaded Android build or a Windows install, the
   store elsewhere. Store builds do not configure the updater today, so they
