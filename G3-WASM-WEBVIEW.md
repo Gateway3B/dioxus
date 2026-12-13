@@ -375,8 +375,10 @@ Two things ship, and they update separately:
     at the release's own version, and a page-only release is refused.
 - **The host** (Rust and Kotlin/Swift) updates only as an app release: the
   existing updater on a sideloaded Android build or a Windows install, the
-  store elsewhere. Store builds do not configure the updater today, so they
-  take no page updates yet.
+  store elsewhere. Store builds take pages too (g3-brand's `page_updates`,
+  2026-12-12): page-only, from their channel's feed, and only the page
+  published for their store (`pages["android-google_play"]`), since a page is
+  built for one distribution.
 - **The backend** is separate again, deployed as it is now. The page calls it
   through the host's proxy, so its API must stay compatible with pages still
   in the field, as with the web build today.
