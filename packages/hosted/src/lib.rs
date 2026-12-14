@@ -41,6 +41,8 @@ mod dev;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod host;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+mod page_updates;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub mod pages;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod server;

@@ -18,6 +18,7 @@ pub struct HostConfig {
     startup_fns: Vec<(String, StartupFn)>,
     routes: Option<axum::Router>,
     desktop: dioxus_desktop::Config,
+    page_updates: Option<crate::pages::PageUpdates>,
 }
 
 impl Default for HostConfig {
@@ -58,6 +59,7 @@ impl HostConfig {
             startup_fns: Vec::new(),
             routes: None,
             desktop: dioxus_desktop::Config::new(),
+            page_updates: None,
         }
     }
 
@@ -90,6 +92,13 @@ impl HostConfig {
     /// session like every other, and other origins are refused before they reach these.
     pub fn with_routes(mut self, routes: axum::Router) -> Self {
         self.routes = Some(routes);
+        self
+    }
+
+    /// Take newer pages over the air (see [`pages`](crate::pages)). The same as calling
+    /// [`pages::configure`](crate::pages::configure) before launch.
+    pub fn with_page_updates(mut self, updates: crate::pages::PageUpdates) -> Self {
+        self.page_updates = Some(updates);
         self
     }
 
@@ -162,6 +171,7 @@ pub fn launch_with_configs(configs: Vec<Box<dyn std::any::Any>>) -> ! {
 pub fn launch(config: HostConfig) -> ! {
     set_backend(config.backend.clone());
     crate::pages::startup();
+    crate::page_updates::configure_at_launch(config.page_updates);
     let (listener, port) = bind(&config.app_id);
     let secret = new_secret();
 
@@ -197,6 +207,7 @@ pub fn launch(config: HostConfig) -> ! {
                 .enable_all()
                 .build()
                 .expect("the host runtime starts");
+            crate::page_updates::started(runtime.handle().clone());
             runtime.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener)
                     .expect("the host listener moves to tokio");

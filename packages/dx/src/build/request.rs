@@ -1981,6 +1981,27 @@ impl BuildRequest {
             ));
         }
 
+        // A host's page updates, from `[hosted.page_updates]`: on with no app code.
+        if !matches!(self.bundle, BundleFormat::Web | BundleFormat::Server) {
+            env_vars.push((
+                "DIOXUS_HOSTED_APP_VERSION".into(),
+                self.crate_version().into(),
+            ));
+            if let Some(pages) = &self.config.hosted.page_updates {
+                env_vars.push((
+                    "DIOXUS_HOSTED_PAGES_ENDPOINT".into(),
+                    pages.endpoint.clone().into(),
+                ));
+                env_vars.push((
+                    "DIOXUS_HOSTED_PAGES_PUBKEY".into(),
+                    pages.pubkey.clone().into(),
+                ));
+                if let Some(variant) = &pages.variant {
+                    env_vars.push(("DIOXUS_HOSTED_PAGES_VARIANT".into(), variant.clone().into()));
+                }
+            }
+        }
+
         if let Some(devserver) = &self.hosted_devserver {
             env_vars.push(("DIOXUS_HOSTED_DEVSERVER".into(), devserver.into()));
         }

@@ -40,8 +40,11 @@ inventory = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, optional = true, features = ["tokio"] }
 tokio-tungstenite = { workspace = true, optional = true, features = ["connect"] }
-# Over-the-air pages arrive zipped.
+# Over-the-air pages arrive zipped, signed with minisign (what Tauri's updater verifies with,
+# so its signing tools work), and are chosen by semver.
 zip = { workspace = true, optional = true }
+minisign-verify = { version = "0.2.5", optional = true }
+semver = { version = "1.0", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21.1", optional = true }
@@ -72,6 +75,8 @@ host = [
   "dep:hyper",
   "dep:hyper-util",
   "dep:zip",
+  "dep:minisign-verify",
+  "dep:semver",
   "dep:jni",
   "dep:ndk",
   "dep:ndk-sys",

@@ -346,12 +346,22 @@ Two things ship, and they update separately:
     --page-abi <n>` adds pages to a full release; their `host_min` is the
     release's own version, so they reach no older host. `--page-only`
     publishes pages alone, for the hosts of the current release.
-  - **Fetching** is g3-native-plugins' updater (`updater/page.rs`, built with
-    `hosted-host`). After each check it looks for a page for its platform
-    that has this host's `abi` (`dioxus_hosted::pages::ABI`) and a `host_min`
-    the host meets, is newer than both the host's version and the installed
-    page, and was not rejected before. It downloads the page, verifies the
-    signature, and hands it to `dioxus_hosted::pages::install`. Nothing asks
+  - **Fetching** is the host's own (`packages/hosted/src/page_updates.rs`,
+    moved from g3-native-plugins' updater 2026-12-14 so hosted mode and its
+    page updates could go upstream together). It is on with no app code
+    when `Dioxus.toml` has `[hosted.page_updates]` (`endpoint`, `pubkey`,
+    and a store build's `variant`), which dx builds into the host with the
+    app's version; or at run time with `dioxus::hosted::pages::configure`
+    or `HostConfig::with_page_updates` (g3-brand's `page_updates` does this
+    for g3 apps, from their release feeds). At launch, and on
+    `pages::check()`, the host reads `pages` from the manifest (the rest of
+    the file is ignored, so an app updater's release feed serves too) and
+    takes the entry for its platform (`pages["android"]`, or
+    `pages["android-google_play"]` with a variant) that has this host's
+    `abi` (`pages::ABI`) and a `host_min` the app meets, is newer than both
+    the app and the installed page, and was not rejected before. It
+    downloads it with the host's request client, verifies the minisign
+    signature (Tauri's signing tools work), and installs it. Nothing asks
     the user.
   - **Keeping** is `packages/hosted/src/pages.rs`. The page is unpacked into
     the app's data directory (`<data>/dioxus-hosted/pages/page-<version>`)
@@ -375,10 +385,10 @@ Two things ship, and they update separately:
     at the release's own version, and a page-only release is refused.
 - **The host** (Rust and Kotlin/Swift) updates only as an app release: the
   existing updater on a sideloaded Android build or a Windows install, the
-  store elsewhere. Store builds take pages too (g3-brand's `page_updates`,
-  2026-12-12): page-only, from their channel's feed, and only the page
-  published for their store (`pages["android-google_play"]`), since a page is
-  built for one distribution.
+  store elsewhere. Store builds take pages too (2026-12-12): from their
+  channel's feed, and only the page published for their store (a `variant`:
+  `pages["android-google_play"]`), since a page is built for one
+  distribution.
 - **The backend** is separate again, deployed as it is now. The page calls it
   through the host's proxy, so its API must stay compatible with pages still
   in the field, as with the web build today.

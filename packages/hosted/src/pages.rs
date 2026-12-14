@@ -2,8 +2,11 @@
 //! from the next launch. The host itself (Rust, Kotlin, Swift) never changes this way; only the
 //! page does, and only to a page made for this host.
 //!
-//! Something else fetches and checks the page (g3-native-plugins' updater, against the app's
-//! signing key) and hands the archive to [`install`]. This module keeps it:
+//! Turn them on in `Dioxus.toml` (`[hosted.page_updates]`: `endpoint`, `pubkey`, and a store
+//! build's `variant`), which needs no code, or at run time with [`configure`] or
+//! `HostConfig::with_page_updates`. The host then looks for a page at launch (and on [`check`]), downloads it and checks its signature against the app's key, and hands the archive
+//! to [`install`]. An app with its own updater may fetch pages itself and call [`install`]. This
+//! module keeps what was installed:
 //!
 //! - **Which page a launch serves** is decided once, at launch: the installed page if there is
 //!   one, else the bundle's. A page installed while the app runs waits for the next launch.
@@ -13,6 +16,8 @@
 //! - **A new host drops every installed page.** Pages are installed beside one bundle (told apart
 //!   by its `index.html`, which names the build's hashed files); an app update brings its own,
 //!   newer page.
+
+pub use crate::page_updates::{PageUpdates, check, check_now, configure};
 
 use std::{
     fs, io,
@@ -280,7 +285,7 @@ fn host_id() -> Option<String> {
 }
 
 /// Where installed pages are kept, or `None` in a build that never installs one.
-fn root() -> Option<PathBuf> {
+pub(crate) fn root() -> Option<PathBuf> {
     if crate::dev::DEVSERVER.is_some() || std::env::var_os("DIOXUS_HOSTED_WWW").is_some() {
         return None;
     }

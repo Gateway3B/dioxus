@@ -55,6 +55,10 @@ pub(crate) struct DioxusConfig {
     /// Linux-specific configuration.
     #[serde(default)]
     pub(crate) linux: LinuxConfig,
+
+    /// Hosted mode's settings (`--hosted`).
+    #[serde(default)]
+    pub(crate) hosted: HostedConfig,
 }
 
 /// Platform identifier for bundle resolution.
@@ -150,6 +154,7 @@ impl Default for DioxusConfig {
             macos: MacosConfig::default(),
             windows: WindowsConfig::default(),
             linux: LinuxConfig::default(),
+            hosted: HostedConfig::default(),
         }
     }
 }
@@ -190,5 +195,23 @@ mod tests {
 
         let config: DioxusConfig = toml::from_str(source).expect("parse config");
         assert_eq!(config.application.public_dir.as_deref(), None);
+    }
+
+    #[test]
+    fn page_updates_are_off_unless_configured() {
+        assert!(DioxusConfig::default().hosted.page_updates.is_none());
+        let source = r#"
+            [hosted.page_updates]
+            endpoint = "https://updates.example.com/{{target}}/pages.json"
+            pubkey = "RWQ"
+            variant = "google_play"
+        "#;
+        let config: DioxusConfig = toml::from_str(source).expect("parse config");
+        let pages = config.hosted.page_updates.expect("page updates");
+        assert_eq!(
+            pages.endpoint,
+            "https://updates.example.com/{{target}}/pages.json"
+        );
+        assert_eq!(pages.variant.as_deref(), Some("google_play"));
     }
 }
