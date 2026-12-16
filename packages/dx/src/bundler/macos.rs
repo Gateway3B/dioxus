@@ -1,5 +1,5 @@
 use crate::bundler::{AppCategory, Bundle, BundleContext, copy_dir_recursive};
-use crate::{MacOsSettings, PackageType};
+use crate::{BundleFormat, MacOsSettings, PackageType};
 use anyhow::{Context, Result, bail};
 use image::{DynamicImage, ImageReader};
 use std::fs::{self, File};
@@ -555,8 +555,27 @@ impl BundleContext<'_> {
             let _ = provider;
         }
 
+        // `dx build` and `dx serve` write the URL schemes, the permission usage
+        // strings, `[macos.plist]` and the raw plist; without them a bundled app
+        // gets no deep links and macOS refuses its permission requests at once.
+        let generated = self.build.info_plist_contents(BundleFormat::MacOS)?;
+        fill_missing_keys(&mut dict, &generated)?;
+
         Ok(dict)
     }
+}
+
+/// Adds every top-level key of the `generated` plist that `dict` does not set
+/// yet. The bundler's own keys win.
+fn fill_missing_keys(dict: &mut plist::Dictionary, generated: &str) -> Result<()> {
+    let generated: plist::Dictionary = plist::from_bytes(generated.as_bytes())
+        .context("Failed to parse the generated macOS Info.plist")?;
+    for (key, value) in generated {
+        if !dict.contains_key(&key) {
+            dict.insert(key, value);
+        }
+    }
+    Ok(())
 }
 
 /// Add all appropriate size variants of an image to the ICNS family.
@@ -992,5 +1011,50 @@ impl Drop for TempKeychain {
         let _ = StdCommand::new("security")
             .args(["delete-keychain", &self.path.display().to_string()])
             .status();
+    }
+}
+
+#[cfg(test)]
+mod info_plist_tests {
+    use super::fill_missing_keys;
+
+    #[test]
+    fn generated_keys_fill_gaps_without_overriding_bundler_keys() {
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "CFBundleName".into(),
+            plist::Value::String("Bundler".into()),
+        );
+
+        let generated = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Generated</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Find you</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLSchemes</key>
+            <array><string>myapp</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>"#;
+        fill_missing_keys(&mut dict, generated).unwrap();
+
+        assert_eq!(dict["CFBundleName"].as_string(), Some("Bundler"));
+        assert_eq!(
+            dict["NSLocationUsageDescription"].as_string(),
+            Some("Find you")
+        );
+        let schemes = dict["CFBundleURLTypes"].as_array().unwrap()[0]
+            .as_dictionary()
+            .unwrap()["CFBundleURLSchemes"]
+            .as_array()
+            .unwrap();
+        assert_eq!(schemes[0].as_string(), Some("myapp"));
     }
 }
