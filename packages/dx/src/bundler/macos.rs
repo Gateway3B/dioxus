@@ -176,24 +176,23 @@ impl BundleContext<'_> {
 
         let signing_identity = setup_keychain(macos_settings.signing_identity.as_deref()).await?;
 
+        // Frameworks first, then the executable, then the `.app`, which seals the rest.
+        let mut sign_targets = Vec::new();
+        if frameworks_dir.exists() {
+            for entry in fs::read_dir(&frameworks_dir)? {
+                let entry = entry?;
+                sign_targets.push(SignTarget { path: entry.path() });
+            }
+        }
+        sign_targets.push(SignTarget {
+            path: binary_dest.clone(),
+        });
+        sign_targets.push(SignTarget {
+            path: app_dir.clone(),
+        });
+
         if let Some(identity) = &signing_identity {
             tracing::info!("Signing .app bundle with identity: {}", identity.identity);
-
-            let mut sign_targets = Vec::new();
-
-            if frameworks_dir.exists() {
-                for entry in fs::read_dir(&frameworks_dir)? {
-                    let entry = entry?;
-                    sign_targets.push(SignTarget { path: entry.path() });
-                }
-            }
-
-            sign_targets.push(SignTarget {
-                path: binary_dest.clone(),
-            });
-            sign_targets.push(SignTarget {
-                path: app_dir.clone(),
-            });
 
             sign_paths(identity, sign_targets, &macos_settings).await?;
 
@@ -232,7 +231,13 @@ impl BundleContext<'_> {
                 }
             }
         } else {
-            tracing::debug!("No signing identity found; skipping code signing");
+            // Without an identity, sign ad-hoc. Left as the linker signed it (the
+            // executable alone, under a made-up identifier, the Info.plist unbound),
+            // the bundle is one macOS cannot identify: `codesign --verify` rejects
+            // it, and UserNotifications refuses to ask for permission.
+            tracing::info!("No signing identity found; signing the .app ad-hoc");
+            let (identity, settings) = adhoc_signing(&macos_settings);
+            sign_paths(&identity, sign_targets, &settings).await?;
         }
 
         Ok(vec![app_dir])
@@ -824,6 +829,21 @@ async fn find_identity_in_keychain(keychain_path: &Path) -> Result<String> {
     )
 }
 
+/// The ad-hoc identity (`codesign --sign -`), and the settings to sign with it.
+/// The hardened runtime stays off: with no team to match, its library
+/// validation would refuse to load the app's own ad-hoc signed frameworks.
+fn adhoc_signing(settings: &MacOsSettings) -> (SigningIdentity, MacOsSettings) {
+    let identity = SigningIdentity {
+        identity: "-".to_string(),
+        temp_keychain: None,
+    };
+    let settings = MacOsSettings {
+        hardened_runtime: false,
+        ..settings.clone()
+    };
+    (identity, settings)
+}
+
 /// Sign a list of paths with the given identity.
 async fn sign_paths(
     identity: &SigningIdentity,
@@ -1011,6 +1031,71 @@ impl Drop for TempKeychain {
         let _ = StdCommand::new("security")
             .args(["delete-keychain", &self.path.display().to_string()])
             .status();
+    }
+}
+
+#[cfg(test)]
+mod adhoc_signing_tests {
+    use super::{SignTarget, adhoc_signing, sign_paths};
+    use crate::MacOsSettings;
+    use std::process::Command;
+
+    #[test]
+    fn adhoc_signing_turns_off_the_hardened_runtime_only() {
+        let settings = MacOsSettings {
+            hardened_runtime: true,
+            entitlements: Some("app.entitlements".to_string()),
+            ..MacOsSettings::default()
+        };
+        let (identity, adhoc) = adhoc_signing(&settings);
+        assert_eq!(identity.identity, "-");
+        assert!(identity.temp_keychain.is_none());
+        assert!(!adhoc.hardened_runtime);
+        assert_eq!(adhoc.entitlements.as_deref(), Some("app.entitlements"));
+    }
+
+    /// A bundle signed this way passes `codesign --verify --strict` under its
+    /// bundle identifier, with the Info.plist bound.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn adhoc_signed_app_verifies_under_its_bundle_identifier() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Probe.app");
+        let macos = app.join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let binary = macos.join("probe");
+        std::fs::copy("/usr/bin/true", &binary).unwrap();
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "dev.dioxus.probe".into());
+        info.insert("CFBundleExecutable".into(), "probe".into());
+        info.insert("CFBundlePackageType".into(), "APPL".into());
+        plist::to_file_xml(app.join("Contents").join("Info.plist"), &info).unwrap();
+
+        let (identity, settings) = adhoc_signing(&MacOsSettings::default());
+        let targets = vec![
+            SignTarget { path: binary },
+            SignTarget { path: app.clone() },
+        ];
+        sign_paths(&identity, targets, &settings).await.unwrap();
+
+        let verify = Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(
+            verify.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verify.stderr)
+        );
+        let shown = Command::new("codesign")
+            .arg("-dv")
+            .arg(&app)
+            .output()
+            .unwrap();
+        let details = String::from_utf8_lossy(&shown.stderr);
+        assert!(details.contains("Identifier=dev.dioxus.probe"), "{details}");
+        assert!(!details.contains("Info.plist=not bound"), "{details}");
     }
 }
 
