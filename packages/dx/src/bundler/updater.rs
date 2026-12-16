@@ -19,8 +19,9 @@ impl BundleContext<'_> {
     /// artifacts into archive formats that are convenient for update distribution.
     ///
     /// Archive mapping:
-    /// - macOS `.app` bundles become `.app.tar.gz` archives so the bundle directory
-    ///   layout is preserved exactly.
+    /// - macOS `.app` bundles become `<product>_<version>_<arch>.app.tar.gz`
+    ///   archives (named like the `.dmg`) so the bundle directory layout is
+    ///   preserved exactly, symlinks included.
     /// - Windows installers (`.msi` and NSIS `.exe`) become single-file `.zip`
     ///   archives.
     /// - Linux artifacts (`.AppImage` and `.deb`) become single-file `.tar.gz`
@@ -40,10 +41,13 @@ impl BundleContext<'_> {
                 PackageType::MacOsBundle => {
                     // Create .tar.gz of the .app bundle
                     for app_path in &bundle.bundle_paths {
+                        // The architecture too, as the `.dmg` has it: a release
+                        // carrying more than one Mac build needs them apart.
                         let tar_path = output_dir.join(format!(
-                            "{}_{}.app.tar.gz",
+                            "{}_{}_{}.app.tar.gz",
                             self.product_name(),
-                            self.version_string()
+                            self.version_string(),
+                            self.binary_arch()
                         ));
                         create_tar_gz(app_path, &tar_path)?;
                         tracing::info!("Created updater archive: {}", tar_path.display());
@@ -94,6 +98,9 @@ fn create_tar_gz(src_dir: &Path, dest: &Path) -> Result<()> {
         File::create(dest).with_context(|| format!("Failed to create {}", dest.display()))?;
     let enc = flate2::write::GzEncoder::new(file, flate2::Compression::default());
     let mut tar = tar::Builder::new(enc);
+    // A bundle's symlinks (a framework's `Versions/Current`) stay links: followed,
+    // they would be copied as files, and the code signature no longer holds.
+    tar.follow_symlinks(false);
 
     let dir_name = src_dir
         .file_name()
@@ -149,4 +156,44 @@ fn create_zip(src_file: &Path, dest: &Path) -> Result<()> {
 
     zip.finish()?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::create_tar_gz;
+
+    #[test]
+    fn a_bundle_is_tarred_under_its_own_name_with_its_links_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Probe.app");
+        let versions = app.join("Contents/Frameworks/Kit.framework/Versions");
+        std::fs::create_dir_all(versions.join("A")).unwrap();
+        std::fs::write(versions.join("A/Kit"), b"kit").unwrap();
+        std::os::unix::fs::symlink("A", versions.join("Current")).unwrap();
+        let archive = dir.path().join("Probe.app.tar.gz");
+        create_tar_gz(&app, &archive).unwrap();
+
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(
+            std::fs::File::open(&archive).unwrap(),
+        ));
+        let entries: Vec<(String, tar::EntryType)> = tar
+            .entries()
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let path = entry.path().unwrap().to_string_lossy().into_owned();
+                (path, entry.header().entry_type())
+            })
+            .collect();
+        assert!(
+            entries
+                .iter()
+                .all(|(path, _)| path.starts_with("Probe.app"))
+        );
+        let current = entries
+            .iter()
+            .find(|(path, _)| path.ends_with("Versions/Current"))
+            .unwrap();
+        assert_eq!(current.1, tar::EntryType::Symlink);
+    }
 }

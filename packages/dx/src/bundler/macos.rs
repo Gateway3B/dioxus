@@ -1,9 +1,7 @@
 use crate::bundler::{AppCategory, Bundle, BundleContext, copy_dir_recursive};
 use crate::{BundleFormat, MacOsSettings, PackageType};
 use anyhow::{Context, Result, bail};
-use image::{DynamicImage, ImageReader};
-use std::fs::{self, File};
-use std::io::BufWriter;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
 use tokio::io::AsyncWriteExt;
@@ -398,37 +396,17 @@ impl BundleContext<'_> {
             }
         }
 
-        let mut family = icns::IconFamily::new();
-
-        for icon_path in &icon_paths {
-            let ext = icon_path
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-
-            if ext != "png" {
-                tracing::debug!("Skipping non-PNG icon file: {}", icon_path.display());
-                continue;
+        // The image every platform draws from (the first SVG, else the largest
+        // image), as Android, iOS and Windows do, rather than PNGs alone: an
+        // app whose icon is an SVG got none on macOS.
+        let icns = match crate::build::IconSource::pick(&icon_paths).and_then(|icon| icon.icns()) {
+            Ok(icns) => icns,
+            Err(error) => {
+                tracing::warn!("No usable icon for macOS ({error}); skipping .icns generation");
+                return Ok(None);
             }
-
-            let img = ImageReader::open(icon_path)
-                .with_context(|| format!("Failed to open icon image: {}", icon_path.display()))?
-                .decode()
-                .with_context(|| format!("Failed to decode icon image: {}", icon_path.display()))?;
-
-            add_image_to_family(&mut family, &img)?;
-        }
-
-        if family.is_empty() {
-            tracing::warn!("No valid icon images found; skipping .icns generation");
-            return Ok(None);
-        }
-
-        let file = File::create(&dest_path)
-            .with_context(|| format!("Failed to create {}", dest_path.display()))?;
-        let writer = BufWriter::new(file);
-        family
-            .write(writer)
+        };
+        std::fs::write(&dest_path, icns)
             .with_context(|| format!("Failed to write .icns to {}", dest_path.display()))?;
 
         tracing::info!("Generated .icns at {}", dest_path.display());
@@ -580,64 +558,6 @@ fn fill_missing_keys(dict: &mut plist::Dictionary, generated: &str) -> Result<()
             dict.insert(key, value);
         }
     }
-    Ok(())
-}
-
-/// Add all appropriate size variants of an image to the ICNS family.
-fn add_image_to_family(family: &mut icns::IconFamily, img: &DynamicImage) -> Result<()> {
-    // The icon sizes (in points) we generate for the .icns file, along with their
-    // densities. macOS expects both 1x and 2x variants.
-    const ICON_SIZES: &[(u32, u32, u32)] = &[
-        (16, 16, 1),
-        (16, 16, 2),
-        (32, 32, 1),
-        (32, 32, 2),
-        (64, 64, 1),
-        (64, 64, 2),
-        (128, 128, 1),
-        (128, 128, 2),
-        (256, 256, 1),
-        (256, 256, 2),
-        (512, 512, 1),
-        (512, 512, 2),
-    ];
-
-    for &(width, height, density) in ICON_SIZES {
-        let pixel_width = width * density;
-        let pixel_height = height * density;
-
-        let icon_type =
-            match icns::IconType::from_pixel_size_and_density(pixel_width, pixel_height, density) {
-                Some(t) => t,
-                None => continue,
-            };
-
-        if family.has_icon_with_type(icon_type) {
-            continue;
-        }
-
-        let resized = img.resize_exact(
-            pixel_width,
-            pixel_height,
-            image::imageops::FilterType::Lanczos3,
-        );
-
-        let rgba = resized.to_rgba8();
-        let icns_image = icns::Image::from_data(
-            icns::PixelFormat::RGBA,
-            pixel_width,
-            pixel_height,
-            rgba.into_raw(),
-        )
-        .with_context(|| {
-            format!("Failed to create icns::Image for {pixel_width}x{pixel_height}@{density}x")
-        })?;
-
-        family
-            .add_icon_with_type(&icns_image, icon_type)
-            .with_context(|| format!("Failed to add icon type {icon_type:?} to ICNS family"))?;
-    }
-
     Ok(())
 }
 

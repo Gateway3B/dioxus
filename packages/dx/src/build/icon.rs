@@ -82,6 +82,45 @@ impl Source {
         Ok(out)
     }
 
+    /// A macOS `.icns` holding the icon at every size Finder and the Dock ask
+    /// for, 16 to 1024 pixels.
+    pub(crate) fn icns(&self) -> Result<Vec<u8>> {
+        let mut family = icns::IconFamily::new();
+        // Pixel size and density: macOS takes a 1x and a 2x of each point size.
+        for (pixels, density) in [
+            (16u32, 1u32),
+            (32, 2),
+            (32, 1),
+            (64, 2),
+            (128, 1),
+            (256, 2),
+            (256, 1),
+            (512, 2),
+            (512, 1),
+            (1024, 2),
+        ] {
+            let Some(kind) = icns::IconType::from_pixel_size_and_density(pixels, pixels, density)
+            else {
+                continue;
+            };
+            let image = icns::Image::from_data(
+                icns::PixelFormat::RGBA,
+                pixels,
+                pixels,
+                self.resize_exact(pixels)?.into_rgba8().into_raw(),
+            )
+            .context("Failed to make an icon size")?;
+            family
+                .add_icon_with_type(&image, kind)
+                .context("Failed to add an icon size to the .icns")?;
+        }
+        let mut out = Vec::new();
+        family
+            .write(&mut out)
+            .context("Failed to write the .icns")?;
+        Ok(out)
+    }
+
     /// The icon at `size` with no transparency, as iOS requires, and whether
     /// it had any. Transparent areas become white.
     pub(crate) fn opaque(&self, size: u32) -> Result<(image::RgbImage, bool)> {
@@ -573,6 +612,23 @@ mod tests {
         std::fs::write(&path, ico).unwrap();
         // The decoder reads the largest size in the file.
         assert_eq!(image::image_dimensions(&path).unwrap(), (256, 256));
+    }
+
+    #[test]
+    fn an_icns_is_made_from_any_source_at_every_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = dir.path().join("icon.svg");
+        std::fs::write(&svg, SVG).unwrap();
+        let icns = Source::pick(&[svg]).unwrap().icns().unwrap();
+        let family = icns::IconFamily::read(std::io::Cursor::new(icns)).unwrap();
+        let mut sizes: Vec<u32> = family
+            .available_icons()
+            .iter()
+            .map(|kind| kind.pixel_width())
+            .collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        assert_eq!(sizes, [16, 32, 64, 128, 256, 512, 1024]);
     }
 
     #[test]

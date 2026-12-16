@@ -25,6 +25,7 @@ mod renderer;
 mod request;
 
 pub(crate) use android::AndroidTools;
+pub(crate) use icon::Source as IconSource;
 pub(crate) use assets::*;
 pub(crate) use builder::*;
 pub(crate) use context::*;
