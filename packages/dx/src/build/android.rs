@@ -670,6 +670,21 @@ impl BuildRequest {
             }
         }
 
+        // A plugin an earlier build bundled and this one does not (a feature
+        // turned off) leaves its module behind; only dx writes here.
+        if plugins_dir.is_dir() {
+            for entry in std::fs::read_dir(&plugins_dir)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let in_use = android_artifacts
+                    .iter()
+                    .any(|artifact| name == artifact.plugin_name.as_str());
+                if !in_use && entry.file_type()?.is_dir() {
+                    std::fs::remove_dir_all(entry.path())?;
+                }
+            }
+        }
+
         Ok(())
     }
 

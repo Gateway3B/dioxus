@@ -2423,10 +2423,25 @@ impl BuildRequest {
         Ok(())
     }
 
-    /// Recursively copy a directory and its contents.
+    /// Whether a directory is build output or tool state (`build`, `.gradle`,
+    /// hidden folders), which a copy neither takes from the source nor removes
+    /// from the destination.
+    fn is_build_state_dir(name: &std::ffi::OsStr) -> bool {
+        let name = name.to_string_lossy();
+        name == "build" || name == ".gradle" || name.starts_with('.')
+    }
+
+    /// Recursively copy a directory so `dst` mirrors `src`.
+    ///
+    /// Callers such as Android plugin installation copy over the previous
+    /// build's output, to keep Gradle's caches, so whatever `src` no longer
+    /// has is removed from `dst`: a renamed or deleted source file would
+    /// otherwise stay and still be compiled. Build output and tool state
+    /// ([`Self::is_build_state_dir`]) is skipped both ways.
     pub(crate) fn copy_build_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
         std::fs::create_dir_all(dst)?;
 
+        let mut copied = std::collections::HashSet::new();
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;
             let src_path = entry.path();
@@ -2434,12 +2449,10 @@ impl BuildRequest {
             let is_dir = src_path.is_dir();
 
             // Skip build directories and hidden folders
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if is_dir && (name_str == "build" || name_str == ".gradle" || name_str.starts_with('.'))
-            {
+            if is_dir && Self::is_build_state_dir(&entry.file_name()) {
                 continue;
             }
+            copied.insert(entry.file_name());
 
             // Frameworks keep their versioned layout through relative links
             // (`Versions/Current`). Dereferencing them duplicates the binary and leaves
@@ -2471,6 +2484,23 @@ impl BuildRequest {
                 Self::copy_build_dir_recursive(&src_path, &dst_path)?;
             } else {
                 std::fs::copy(&src_path, &dst_path)?;
+            }
+        }
+
+        // Remove what a previous copy left that the source no longer has.
+        for entry in std::fs::read_dir(dst)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if copied.contains(&name) {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(entry.path())?;
+            if meta.is_dir() {
+                if !Self::is_build_state_dir(&name) {
+                    std::fs::remove_dir_all(entry.path())?;
+                }
+            } else {
+                std::fs::remove_file(entry.path())?;
             }
         }
 
@@ -3496,6 +3526,38 @@ mod tests {
                 &"build/my-app-7777/out",
             ]
         );
+    }
+
+    #[test]
+    fn copy_removes_what_the_source_no_longer_has_but_keeps_build_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let src = temp.path().join("src");
+        let dst = temp.path().join("dst");
+        let old = src.join("src/main/kotlin/dev/example/Plugin.kt");
+        let new = src.join("src/main/kotlin/net/example/Plugin.kt");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "old").unwrap();
+        std::fs::write(src.join("build.gradle.kts"), "gradle").unwrap();
+        BuildRequest::copy_build_dir_recursive(&src, &dst).unwrap();
+
+        // Gradle's output and state sit beside the copied sources.
+        std::fs::create_dir_all(dst.join("build/tmp")).unwrap();
+        std::fs::create_dir_all(dst.join(".gradle")).unwrap();
+
+        // The plugin moves its Kotlin to another package.
+        std::fs::remove_dir_all(src.join("src/main/kotlin/dev")).unwrap();
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "new").unwrap();
+        BuildRequest::copy_build_dir_recursive(&src, &dst).unwrap();
+
+        assert!(!dst.join("src/main/kotlin/dev").exists());
+        assert_eq!(
+            std::fs::read_to_string(dst.join("src/main/kotlin/net/example/Plugin.kt")).unwrap(),
+            "new"
+        );
+        assert!(dst.join("build.gradle.kts").exists());
+        assert!(dst.join("build/tmp").exists());
+        assert!(dst.join(".gradle").exists());
     }
 
     #[cfg(unix)]
