@@ -228,25 +228,52 @@ fn nothing() -> dioxus_vdom::Element {
     dioxus_vdom::VNode::empty()
 }
 
-/// The first free port of a few, starting at one derived from the app id.
+/// The port the origin (and so the page's storage) lives on: the app id's preferred port,
+/// else the first free one of a few fallbacks, else whatever port the OS gives.
 fn bind(app_id: &str) -> (TcpListener, u16) {
-    let first = preferred_port(app_id);
-    for port in first..first + 8 {
-        match TcpListener::bind(("127.0.0.1", port)) {
-            Ok(listener) => {
-                listener
-                    .set_nonblocking(true)
-                    .expect("the host listener is non-blocking");
-                if port != first {
-                    // A new origin: the page starts with empty storage this launch.
-                    tracing::warn!("dioxus-hosted: port {first} is taken, using {port}");
-                }
-                return (listener, port);
-            }
-            Err(_) => continue,
-        }
+    let candidates = candidate_ports(app_id);
+    let first = candidates[0];
+    let bound = candidates
+        .iter()
+        .find_map(|&port| Some((TcpListener::bind(("127.0.0.1", port)).ok()?, port)))
+        .or_else(|| {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+            let port = listener.local_addr().ok()?.port();
+            Some((listener, port))
+        });
+    let Some((listener, port)) = bound else {
+        panic!("dioxus-hosted: no port on 127.0.0.1 can be bound, not even one the OS picks");
+    };
+    listener
+        .set_nonblocking(true)
+        .expect("the host listener is non-blocking");
+    if port != first {
+        // A new origin: the page starts with empty storage this launch.
+        tracing::warn!("dioxus-hosted: port {first} is taken, using {port}");
     }
-    panic!("dioxus-hosted: no free port in {first}..{}", first + 8);
+    (listener, port)
+}
+
+const PORT_BASE: u16 = 20000;
+const PORT_SPAN: u16 = 40000;
+/// How many fallbacks follow the preferred port.
+const FALLBACKS: u16 = 8;
+/// How far apart the fallbacks are. Windows reserves ports for Hyper-V and WSL in blocks of
+/// 100, often several side by side (`netsh int ipv4 show excludedportrange protocol=tcp`), so
+/// neighbours of a taken port are often all reserved. A prime over 1000 puts each fallback in
+/// a different block.
+const FALLBACK_STRIDE: u16 = 1009;
+
+/// The preferred port first (it keeps the origin, and so the page's storage, from launch to
+/// launch), then fallbacks spread over the range, each the same every launch.
+fn candidate_ports(app_id: &str) -> Vec<u16> {
+    let first = preferred_port(app_id);
+    (0..=FALLBACKS)
+        .map(|i| {
+            let offset = (first - PORT_BASE) as u32 + i as u32 * FALLBACK_STRIDE as u32;
+            PORT_BASE + (offset % PORT_SPAN as u32) as u16
+        })
+        .collect()
 }
 
 /// FNV-1a of the app id, into 20000..60000.
@@ -256,7 +283,7 @@ fn preferred_port(app_id: &str) -> u16 {
         hash ^= byte as u32;
         hash = hash.wrapping_mul(0x01000193);
     }
-    20000 + (hash % 40000) as u16
+    PORT_BASE + (hash % PORT_SPAN as u32) as u16
 }
 
 fn new_secret() -> String {
@@ -272,5 +299,88 @@ mod tests {
         let port = super::preferred_port("net.gateway3.tawny");
         assert_eq!(port, super::preferred_port("net.gateway3.tawny"));
         assert!((20000..60000).contains(&port));
+    }
+
+    #[test]
+    fn fallbacks_escape_reserved_blocks() {
+        // A Windows machine's Hyper-V/WSL reservations, where tawny's preferred port 54734
+        // sits just below a reserved block: the old fallbacks, 54735..54741, were all in it.
+        let reserved = [
+            49693..=49792,
+            49893..=49992,
+            50000..=50059,
+            50060..=50159,
+            50160..=50259,
+            50279..=50378,
+            54611..=54710,
+            54735..=54834,
+            55755..=55854,
+            55855..=55954,
+            55955..=56054,
+            56055..=56154,
+            56155..=56254,
+        ];
+        let candidates = super::candidate_ports("net.gateway3.tawny");
+        assert_eq!(candidates[0], 54734);
+        assert_eq!(candidates, super::candidate_ports("net.gateway3.tawny"));
+        assert_eq!(candidates.len(), 1 + super::FALLBACKS as usize);
+        for &port in &candidates {
+            assert!((20000..60000).contains(&port), "{port} is out of range");
+        }
+        let mut sorted = candidates.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            candidates.len(),
+            "candidates repeat: {candidates:?}"
+        );
+        let free = candidates[1..]
+            .iter()
+            .filter(|&&port| !reserved.iter().any(|range| range.contains(&port)))
+            .count();
+        assert!(
+            free >= 6,
+            "too few fallbacks outside reserved blocks: {candidates:?}"
+        );
+    }
+
+    #[test]
+    fn fallbacks_wrap_inside_the_range() {
+        // Whatever the preferred port, fallbacks stay in 20000..60000 and never repeat.
+        for app_id in ["a", "b", "net.gateway3.tawny", "com.example.app", "x.y.z"] {
+            let candidates = super::candidate_ports(app_id);
+            assert!(candidates.iter().all(|p| (20000..60000).contains(p)));
+            let mut sorted = candidates.clone();
+            sorted.sort();
+            sorted.dedup();
+            assert_eq!(sorted.len(), candidates.len());
+        }
+    }
+
+    #[test]
+    fn bind_survives_a_taken_preferred_port() {
+        let app_id = "net.gateway3.bind-test";
+        let preferred = super::preferred_port(app_id);
+        // Hold the preferred port (if something else already does, that also tests this).
+        let _held = std::net::TcpListener::bind(("127.0.0.1", preferred));
+        let (_listener, port) = super::bind(app_id);
+        assert_ne!(port, preferred);
+    }
+
+    #[test]
+    fn bind_falls_back_to_an_os_port() {
+        let app_id = "net.gateway3.bind-fallback-test";
+        let candidates = super::candidate_ports(app_id);
+        // Hold every candidate; one we cannot bind is reserved or taken, which is as good.
+        let _held: Vec<_> = candidates
+            .iter()
+            .filter_map(|&port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+            .collect();
+        let (_listener, port) = super::bind(app_id);
+        assert!(
+            !candidates.contains(&port),
+            "{port} is a candidate: {candidates:?}"
+        );
     }
 }
