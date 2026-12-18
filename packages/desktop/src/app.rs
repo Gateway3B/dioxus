@@ -277,9 +277,7 @@ impl App {
         if let Some(temp) = msg.params().as_object() {
             if temp.contains_key("href") {
                 if let Some(href) = temp.get("href").and_then(|v| v.as_str()) {
-                    if let Err(err) = webbrowser::open(href) {
-                        tracing::error!("Failed to open URL: {}", err);
-                    }
+                    crate::external::open(href);
                 }
             }
         }

@@ -555,7 +555,7 @@ impl WebviewInstance {
                         if navigation_handler.as_ref().is_some_and(|f| f(&var)) {
                             return true;
                         }
-                        _ = webbrowser::open(&var);
+                        crate::external::open(&var);
                         return false;
                     }
 

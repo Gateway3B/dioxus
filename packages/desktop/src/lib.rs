@@ -17,6 +17,7 @@ mod edits;
 mod element;
 mod event_handlers;
 mod events;
+mod external;
 mod file_upload;
 mod hooks;
 #[cfg(target_os = "ios")]
