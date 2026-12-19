@@ -77,13 +77,19 @@ impl ClientRequest {
         .parse()
         .unwrap();
 
-        let headers = get_request_headers();
+        let mut headers = get_request_headers();
+        let mut extensions = Extensions::new();
+        if let Some(hook) = REQUEST_HOOK.get()
+            && let Some(guard) = hook(&method, &path, &mut headers)
+        {
+            extensions.insert(RequestGuard(guard));
+        }
 
         ClientRequest {
             method,
             url,
             headers,
-            extensions: Extensions::new(),
+            extensions,
         }
     }
 
@@ -559,6 +565,29 @@ pub fn get_request_headers() -> HeaderMap {
 }
 
 static REQUEST_HEADERS: LazyLock<Mutex<HeaderMap>> = LazyLock::new(|| Mutex::new(HeaderMap::new()));
+
+/// Called as each server function request is built, with its method and path (no query string).
+/// It may add headers, such as a `traceparent` for distributed tracing, and may return a guard
+/// that is dropped once the request's send finishes: when the response's headers arrive or the
+/// request fails. Dropping marks the end of the call, so a hook can time it without a hook on
+/// every send path.
+pub type RequestHook =
+    fn(&Method, &str, &mut HeaderMap) -> Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>;
+
+/// Installs the [`RequestHook`] every later server function request runs. Only the first call
+/// takes effect.
+pub fn set_request_hook(hook: RequestHook) {
+    let _ = REQUEST_HOOK.set(hook);
+}
+
+static REQUEST_HOOK: OnceLock<RequestHook> = OnceLock::new();
+
+/// Holds a [`RequestHook`]'s guard in the request's extensions until the request is dropped.
+#[derive(Clone)]
+struct RequestGuard(
+    #[allow(dead_code, reason = "held only to be dropped")]
+    std::sync::Arc<dyn std::any::Any + Send + Sync>,
+);
 
 pub trait ClientResponseDriver {
     fn status(&self) -> StatusCode;
