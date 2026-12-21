@@ -142,7 +142,13 @@ pub async fn serve_router(
 
     // If we're not in debug mode, just serve the app normally
     if !cfg!(debug_assertions) {
-        axum::serve(listener, serve_callback().await.unwrap())
+        // `axum::serve` given a bare `Router` calls `Router::with_state` for every
+        // accepted connection, and since the router is shared that deep-clones
+        // every route and its layer stack: hundreds of KB per open socket with a
+        // fullstack app's server functions. Resolve the state once and hand axum
+        // a make-service that only clones the `Arc`.
+        let router: Router = serve_callback().await.unwrap().with_state(());
+        axum::serve(listener, router.into_make_service())
             .await
             .unwrap();
         return;
