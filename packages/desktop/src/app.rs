@@ -329,6 +329,7 @@ impl App {
     fn redraw_reloaded_page(&mut self, id: WindowId) {
         let app_webview = &self.webviews[&id];
         app_webview.edits.wry_queue.start_new_page();
+        app_webview.desktop_context.query.page_replaced();
         app_webview.desktop_context.replay_head_elements();
         let target_id = app_webview.target_id();
 
@@ -340,8 +341,9 @@ impl App {
     }
 
     /// Load the index again into a webview whose web content process terminated, unless WebKit's
-    /// crash-loop policy refuses. The new page is redrawn on `initialize`.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    /// crash-loop policy refuses (WebView2 has none, so Windows follows the same one). The new
+    /// page is redrawn on `initialize`.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "ios"))]
     pub fn handle_web_content_process_terminated(&mut self, id: WindowId) {
         let Some(app_webview) = self.webviews.get(&id) else {
             return;
@@ -355,11 +357,12 @@ impl App {
             );
             return;
         }
-        if let Err(err) = app_webview
-            .desktop_context
-            .webview
-            .load_url(&app_webview.start_url)
-        {
+        // wry turns the custom scheme into WebView2's form only for a webview's first URL.
+        let url = match app_webview.start_url.as_str() {
+            url if url.starts_with("dioxus://") => crate::protocol::BASE_URI,
+            url => url,
+        };
+        if let Err(err) = app_webview.desktop_context.webview.load_url(url) {
             tracing::error!(
                 "Failed to reload the page after its web content process terminated: {err}"
             );
@@ -661,6 +664,20 @@ impl App {
     pub(crate) fn handle_loop_destroyed(&self) {
         #[cfg(debug_assertions)]
         self.persist_window_state();
+
+        // tao calls `std::process::exit` next. On Android that runs the C++
+        // destructors of the system's own libraries while its drawing threads
+        // still hold their locks, and now and then the process aborts
+        // ("destroying mutex with owner or contenders"): a crash to Google Play.
+        // End without them. No thread is waited for either way, so nothing that
+        // was running is lost that was not lost before.
+        #[cfg(target_os = "android")]
+        {
+            use std::io::Write;
+            _ = std::io::stdout().flush();
+            // SAFETY: ends the process.
+            unsafe { libc::_exit(0) }
+        }
     }
 
     #[cfg(debug_assertions)]

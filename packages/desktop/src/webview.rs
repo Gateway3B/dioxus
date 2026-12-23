@@ -325,10 +325,10 @@ pub(crate) struct WebviewInstance {
     pub(crate) page_gate: Arc<PageLoadGate>,
     /// The page the webview opens and reloads: the app's index, or a hosted app's server.
     #[cfg_attr(
-        not(any(target_os = "macos", target_os = "ios")),
+        not(any(target_os = "windows", target_os = "macos", target_os = "ios")),
         expect(
             dead_code,
-            reason = "only WebKit reloads after its content process terminates"
+            reason = "only WebKit and WebView2 reload after a content process terminates"
         )
     )]
     pub(crate) start_url: String,
@@ -343,6 +343,36 @@ pub(crate) struct WebviewInstance {
     //
     // This would be a good thing for someone looking to contribute to fix.
     _menu: Option<DioxusMenu>,
+}
+
+/// Send [`UserWindowEvent::WebContentProcessTerminated`] when the webview's render process ends.
+/// Edge restarts its GPU and utility processes itself, and a stalled page may still recover.
+#[cfg(target_os = "windows")]
+fn report_ended_render_process(
+    webview: &wry::WebView,
+    proxy: tao::event_loop::EventLoopProxy<UserWindowEvent>,
+    window_id: tao::window::WindowId,
+) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
+    use wry::WebViewExtWindows as _;
+
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        if let Some(args) = args {
+            // SAFETY: `kind` outlives the call.
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+            tracing::error!("A process of the webview failed: {kind:?}");
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                _ = proxy.send_event(UserWindowEvent::WebContentProcessTerminated(window_id));
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: called on the thread that made the webview, which then owns the handler.
+    if let Err(err) = unsafe { webview.webview().add_ProcessFailed(&handler, &mut token) } {
+        tracing::error!("Failed to watch the webview's processes: {err}");
+    }
 }
 
 impl WebviewInstance {
@@ -699,6 +729,10 @@ impl WebviewInstance {
             webview.build_gtk(vbox)
         };
         let webview = webview.unwrap();
+
+        // WebView2 leaves the window blank when its render process ends.
+        #[cfg(target_os = "windows")]
+        report_ended_render_process(&webview, app_context.proxy.to_owned(), window.id());
 
         let desktop_context = Rc::from(DesktopService::new(
             webview,

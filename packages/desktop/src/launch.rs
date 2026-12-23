@@ -103,7 +103,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 #[cfg(all(feature = "devtools", debug_assertions))]
                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
 
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "ios"))]
                 UserWindowEvent::WebContentProcessTerminated(id) => {
                     app.handle_web_content_process_terminated(id)
                 }

@@ -37,10 +37,10 @@ impl PageLoadGate {
 
     /// The web content process terminated at `now`. Returns whether the index should be loaded again.
     #[cfg_attr(
-        not(any(test, target_os = "macos", target_os = "ios")),
+        not(any(test, target_os = "windows", target_os = "macos", target_os = "ios")),
         expect(
             dead_code,
-            reason = "only WebKit reports a terminated web content process"
+            reason = "only WebKit and WebView2 report a terminated web content process"
         )
     )]
     pub(crate) fn web_content_terminated(&self, now: Instant) -> bool {

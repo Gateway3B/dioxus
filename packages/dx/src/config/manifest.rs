@@ -801,7 +801,10 @@ pub struct AndroidApplicationConfig {
     #[serde(default)]
     pub uses_cleartext_traffic: Option<bool>,
 
-    /// Application theme.
+    /// The app's theme, `@style/AppTheme` by default. One of the app's own, from `resources`, with
+    /// that parent sets `android:windowBackground` to the color a start shows until the page is there:
+    /// the splash screen, the empty window and the empty page. Give the color again in `values-night/`
+    /// for dark mode.
     #[serde(default)]
     pub theme: Option<String>,
 

@@ -114,6 +114,16 @@ impl QueryEngine {
         }
     }
 
+    /// End every query: the page that ran them is gone, and whatever awaits one gets an error
+    /// instead of waiting forever. The ids stay taken, so a late message from the old page cannot
+    /// reach a new query.
+    pub fn page_replaced(&self) {
+        for (_, entry) in self.active_requests.slab.borrow_mut().iter_mut() {
+            entry.channel_sender.close_channel();
+            entry.return_sender = None;
+        }
+    }
+
     /// Send a query channel message to the correct query
     pub fn send(&self, data: QueryResult) {
         let QueryResult { id, data } = data;
@@ -240,4 +250,23 @@ enum QueryResultData {
     Send { data: Value },
     #[serde(rename = "drop")]
     Drop,
+}
+
+#[test]
+fn a_replaced_page_ends_its_queries() {
+    let engine = QueryEngine::default();
+    let (channel_sender, mut receiver) = futures_channel::mpsc::unbounded();
+    let (return_sender, mut returned) = futures_channel::oneshot::channel();
+    let id = engine.active_requests.slab.borrow_mut().insert(QueryEntry {
+        channel_sender,
+        return_sender: Some(return_sender),
+        owner: None,
+    });
+
+    engine.page_replaced();
+
+    assert_eq!(receiver.next().now_or_never(), Some(None));
+    assert!(returned.try_recv().is_err());
+    let next = engine.active_requests.slab.borrow().vacant_key();
+    assert_ne!(next, id, "a late message must not reach a new query");
 }

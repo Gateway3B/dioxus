@@ -153,10 +153,9 @@ pub async fn check_now() -> Result<Option<String>, String> {
     if !pages::supported() {
         return Ok(None);
     }
-    let client = reqwest::Client::builder()
-        .timeout(config.timeout)
-        .build()
-        .map_err(|e| format!("Could not make the page client: {e}"))?;
+    // Fullstack's client trusts roots built into the app. A plain `reqwest::Client` asks Android's
+    // certificate verifier, which panics on the first HTTPS request unless JNI was set up for it.
+    let client = dioxus_fullstack::ClientRequest::new_reqwest_client();
     let Some(manifest) = manifest(&client, &config).await? else {
         return Ok(None);
     };
@@ -234,12 +233,10 @@ fn config() -> Option<PageUpdates> {
 }
 
 fn request(client: &reqwest::Client, config: &PageUpdates, url: &str) -> reqwest::RequestBuilder {
-    config
-        .headers
-        .iter()
-        .fold(client.get(url), |request, (name, value)| {
-            request.header(name, value)
-        })
+    config.headers.iter().fold(
+        client.get(url).timeout(config.timeout),
+        |request, (name, value)| request.header(name, value),
+    )
 }
 
 /// The first endpoint's manifest, or `None` for a 204. An endpoint that fails moves on to the

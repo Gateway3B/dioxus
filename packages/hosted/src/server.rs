@@ -513,4 +513,72 @@ mod tests {
         let reply = socket.next().await.unwrap().unwrap();
         assert_eq!(reply.into_text().unwrap().as_str(), "echo hello");
     }
+
+    /// The status of a `POST`, over a plain socket so that every header is the caller's.
+    async fn post(address: std::net::SocketAddr, path: &str, headers: &[(&str, &str)]) -> u16 {
+        let mut request = format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n");
+        for (name, value) in headers {
+            request += &format!("{name}: {value}\r\n");
+        }
+        request += "connection: close\r\n\r\n";
+        tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Write};
+            let mut socket = std::net::TcpStream::connect(address).unwrap();
+            socket.write_all(request.as_bytes()).unwrap();
+            let mut answer = String::new();
+            socket.read_to_string(&mut answer).unwrap();
+            answer.split(' ').nth(1).unwrap().parse().unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    /// A route a library or the app adds is behind the same guard as the host's own calls: it
+    /// may hand out the app's files, and any app on the phone can reach the port.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn added_routes_answer_only_the_page() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let origin = format!("http://{address}");
+        let state = Arc::new(super::State {
+            origin: origin.clone(),
+            secret: "secret".into(),
+            startup: Default::default(),
+            startup_fns: Vec::new(),
+            page: Default::default(),
+        });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let routes = Router::new().route(
+            "/__g3/files/{action}",
+            axum::routing::post(move || async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        let router = super::router(state, Some(routes));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let path = "/__g3/files/save?id=1&name=a&mime=b&path=/data/secrets";
+        let host = ("host", origin.strip_prefix("http://").unwrap());
+        let cookie = ("cookie", "g3host=secret");
+        let page = ("origin", origin.as_str());
+        for refused in [
+            &[host][..],
+            &[host, page],
+            &[host, page, ("cookie", "g3host=guess")],
+            &[host, cookie, ("origin", "https://example.com")],
+            &[host, cookie, ("origin", "null")],
+            &[("host", "example.com"), cookie, page],
+        ] {
+            assert_eq!(post(address, path, refused).await, 403, "{refused:?}");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "a refused call reached it");
+        assert_eq!(post(address, path, &[host, cookie, page]).await, 200);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 }

@@ -69,6 +69,9 @@ muda = { workspace = true }
 [target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux"))'.dependencies]
 tray-icon = { workspace = true }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = { workspace = true }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSThread"] }

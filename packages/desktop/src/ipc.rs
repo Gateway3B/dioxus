@@ -36,7 +36,7 @@ pub enum UserWindowEvent {
     WindowsDragLeave(WindowId),
 
     /// The web content process of a window's webview terminated.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "ios"))]
     WebContentProcessTerminated(WindowId),
 
     /// Create a new window

@@ -1,11 +1,18 @@
 package dev.dioxus.main
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.util.TypedValue
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 
 typealias BuildConfig = {{application_id}}.BuildConfig
 
 class MainActivity : WryActivity() {
+    private var page: WebView? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // An orientation the app's manifest locks is meant for phones. Android 16 ignores it on
         // screens 600dp and wider for apps that target it; this does the same on earlier
@@ -13,6 +20,39 @@ class MainActivity : WryActivity() {
         if (resources.configuration.smallestScreenWidthDp >= 600) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        // Back with nowhere left to go puts the app in the background. Closing the activity
+        // would end the whole process, and what the person had open with it, and Android gives
+        // an app opened again at once to the process that is ending. Added first, so asked last.
+        onBackPressedDispatcher.addCallback(object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                moveTaskToBack(true)
+            }
+        })
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onWebViewCreate(webView: WebView) {
+        page = webView
+        showBackground()
+    }
+
+    /**
+     * The manifest keeps this activity, and the page in it, through a change of dark mode or
+     * text size. A DayNight theme follows the first by itself, and `prefers-color-scheme` with
+     * it. The text size a WebView reads only once, when it is made.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        page?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
+        showBackground()
+    }
+
+    /** The theme's window color, also behind the page until it paints. */
+    private fun showBackground() {
+        val background = TypedValue()
+        theme.resolveAttribute(android.R.attr.windowBackground, background, true)
+        if (background.type !in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT) return
+        window.setBackgroundDrawable(ColorDrawable(background.data))
+        page?.setBackgroundColor(background.data)
     }
 }

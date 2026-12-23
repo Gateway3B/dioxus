@@ -1,7 +1,7 @@
 <resources>
 
-    <!-- Base application theme. -->
-    <style name="AppTheme" parent="@style/Theme.AppCompat.Light.NoActionBar">
-        <!-- Customize your theme here. -->
-    </style>
+    <!-- Base application theme. DayNight, so that the web view's prefers-color-scheme is the
+         phone's. An app's own start colors go in a theme with this parent, named by
+         [android.application] theme. -->
+    <style name="AppTheme" parent="@style/Theme.AppCompat.DayNight.NoActionBar" />
 </resources>
