@@ -76,7 +76,10 @@ gloo-net = "0.7.0"
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
-wasm-streams = "0.5.0"
+# Only the browser client reads a response body as a stream. Optional so that
+# native builds do not compile it: it is a cdylib, and NDK 25's .cmd linker
+# wrapper on Windows cannot link one for Android.
+wasm-streams = { version = "0.5.0", optional = true }
 content_disposition = "0.4.0"
 
 # native websocket deps
@@ -94,7 +97,8 @@ dioxus-server = { path = "../fullstack-server" }
 [features]
 default = ["ws"]
 web = [
-    "dep:web-sys"
+    "dep:web-sys",
+    "dep:wasm-streams"
 ]
 native = []
 server = [

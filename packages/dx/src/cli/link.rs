@@ -134,7 +134,10 @@ impl LinkAction {
             return Ok(());
         }
 
-        let android = self.triple.environment == target_lexicon::Environment::Android;
+        let android = matches!(
+            self.triple.environment,
+            target_lexicon::Environment::Android | target_lexicon::Environment::Androideabi
+        );
 
         // The NDK's clang reads a response file with GNU quoting, where a
         // backslash escapes the next character. Its arguments are collected
@@ -308,7 +311,10 @@ mod gnu_response_file_tests {
     #[test]
     fn windows_paths_survive_gnu_quoting() {
         let path = r"C:\Users\me\target\deps\tawny.rcgu.o";
-        assert_eq!(gnu_quote(path), r#""C:\\Users\\me\\target\\deps\\tawny.rcgu.o""#);
+        assert_eq!(
+            gnu_quote(path),
+            r#""C:\\Users\\me\\target\\deps\\tawny.rcgu.o""#
+        );
         assert_eq!(gnu_unescape(gnu_quote(path).trim_matches('"')), path);
         assert_eq!(gnu_quote(r#"a "b""#), r#""a \"b\"""#);
     }
