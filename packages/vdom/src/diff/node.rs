@@ -5,7 +5,7 @@ use crate::{
     diff::{
         CreatedVNode,
         attributes::{AttrDiffTarget, AttributeDiffScratch},
-        context::{DiffFrame, DiffState},
+        context::{DiffContext, DiffFrame, DiffState},
         placement::{ElementEdge, InsertionSite, insertion_site_at, insertion_site_for_slot},
         template::{DynamicAnchor, DynamicNodeSlot},
     },
@@ -18,9 +18,11 @@ use dioxus_vdom_template::{StaticTemplateNode, TemplateAnchor, TemplatePath};
 
 /// How a dynamic-slot edge scan ([`VNode::dynamic_node_edge_element`]) reads mount state.
 ///
-/// `find_first`/`find_last` walk the *live* render output of a subtree and trust every mount
-/// ([`EdgeScan::live`]). Placement sibling scans ([`EdgeScan::placement`]) read the committed
-/// component mount view so placement queries only observe coherent committed state.
+/// Fragment children always walk their own committed mount view (`current_mounted_view`) so
+/// sibling scans never pair an uncommitted ancestor vnode's child slice with a child mount that
+/// has already committed a new template. For components, `find_first`/`find_last` walk the scope's
+/// live output ([`EdgeScan::live`]), while placement sibling scans ([`EdgeScan::placement`]) read
+/// the committed component root mount view.
 #[derive(Clone, Copy)]
 pub(super) struct EdgeScan {
     target_id: crate::RenderTargetId,
@@ -49,6 +51,9 @@ impl EdgeScan {
 impl MountedVNode<'_> {
     /// Diff this mounted vnode against `new`.
     ///
+    /// `context` holds the ancestors still being diffed, so a node placed here can climb past the
+    /// component that called this.
+    ///
     /// Invariant: `self.mount()` is live and currently committed to `self.vnode()`. The returned
     /// mount is the committed mount for `new`; it may differ only when replacement required a new
     /// mount.
@@ -57,8 +62,9 @@ impl MountedVNode<'_> {
         new: &VNode,
         dom: &mut VirtualDom,
         to: Option<&mut (dyn WriteMutations + '_)>,
+        context: Option<DiffContext<'_>>,
     ) -> MountId {
-        let mut state = DiffState::new(dom, to);
+        let mut state = DiffState::new_with_context(dom, to, context);
         DiffFrame::new(self.mount(), self.vnode(), new).diff_into(&mut state)
     }
 
@@ -92,7 +98,7 @@ impl<'a> DiffFrame<'a> {
             return created.mount;
         }
 
-        state.enter_context(current_mount, old, new);
+        let mut state = state.enter_context(current_mount, old, new);
 
         // If the templates are the same, we don't need to do anything, except copy over the mount information
         if old == new {
@@ -413,8 +419,9 @@ impl VNode {
         parent: Option<MountId>,
         dom: &mut VirtualDom,
         to: Option<&mut (dyn WriteMutations + '_)>,
+        context: Option<DiffContext<'_>>,
     ) -> CreatedVNode {
-        let mut state = DiffState::new(dom, to);
+        let mut state = DiffState::new_with_context(dom, to, context);
         self.replace_inner(mount, new, parent, &mut state, false)
     }
 
@@ -637,7 +644,8 @@ impl VNode {
                 .try_with_mounted_fragment_children(mount, idx, nodes.len(), |child_mounts| {
                     edge.find_map(nodes.len(), |i| {
                         let child_mount = child_mounts[i];
-                        nodes[i].find_element_in_roots(child_mount, dom, target_id, edge)
+                        let view = dom.current_mounted_view(child_mount)?;
+                        view.find_element_in_roots(child_mount, dom, target_id, edge)
                     })
                 })
                 .flatten(),

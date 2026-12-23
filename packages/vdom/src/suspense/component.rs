@@ -401,11 +401,11 @@ impl RenderDriver for SuspenseDriver {
         &self,
         dom: &mut VirtualDom,
         scope_id: ScopeId,
-        _: Option<DiffContext<'_>>,
+        parent_context: Option<DiffContext<'_>>,
         to: Option<&mut (dyn WriteMutations + '_)>,
     ) {
         let render_to = to.filter(|_| dom.scope_should_write_now(scope_id));
-        suspense_diff(scope_id, dom, render_to)
+        suspense_diff(scope_id, dom, render_to, parent_context)
     }
 
     fn remove(
@@ -607,11 +607,13 @@ impl SuspenseBoundaryProps {
 /// props.
 ///
 /// `to` is the pre-gated writer: [`SuspenseDriver::diff`] applies the scope
-/// write gate before calling in.
+/// write gate before calling in. `context` holds the ancestors still being
+/// diffed, so nodes placed under the boundary can climb past it.
 fn suspense_diff(
     scope_id: ScopeId,
     dom: &mut VirtualDom,
     mut to: Option<&mut (dyn WriteMutations + '_)>,
+    context: Option<DiffContext<'_>>,
 ) {
     dom.runtime.clone().with_scope_on_stack(scope_id, || {
         let scope = &dom.scopes[scope_id.index()];
@@ -639,6 +641,7 @@ fn suspense_diff(
                             &new_suspended_nodes,
                             dom,
                             None,
+                            context,
                         )
                     });
                 flush_retained_branch_scopes(dom, scope_id);
@@ -653,6 +656,7 @@ fn suspense_diff(
                                 new_placeholder.as_vnode(),
                                 dom,
                                 to,
+                                context,
                             );
                             (new_placeholder, placeholder_mount)
                         });
@@ -687,6 +691,7 @@ fn suspense_diff(
                             MountedVNode::new(&mounted_children, new_suspended_mount),
                             dom,
                             to.as_deref_mut(),
+                            context,
                         );
                     });
                     set_rendered_children(
@@ -702,9 +707,12 @@ fn suspense_diff(
             (None, false) => {
                 let old_render_parent = dom.mounted_render_parent(last_rendered_node.root_mount());
                 let new_mount = suspense_context.under_suspense_boundary(&dom.runtime(), || {
-                    last_rendered_node
-                        .mounted_vnode()
-                        .diff_node(children.as_vnode(), dom, to)
+                    last_rendered_node.mounted_vnode().diff_node(
+                        children.as_vnode(),
+                        dom,
+                        to,
+                        context,
+                    )
                 });
                 if let Some(old_render_parent) = old_render_parent {
                     dom.set_mounted_render_parent(new_mount, old_render_parent);
@@ -734,6 +742,7 @@ fn suspense_diff(
                             parent,
                             dom,
                             to.as_deref_mut(),
+                            context,
                         );
                         created.mount
                     });
@@ -750,7 +759,7 @@ fn suspense_diff(
                     suspense_context.under_suspense_boundary(&dom.runtime(), || {
                         old_children
                             .mounted_vnode()
-                            .diff_node(&new_children, dom, None)
+                            .diff_node(&new_children, dom, None, context)
                     });
                 flush_retained_branch_scopes(dom, scope_id);
 
@@ -773,6 +782,7 @@ fn suspense_diff(
                             MountedVNode::new(&mounted_children, new_children_mount),
                             dom,
                             to.as_deref_mut(),
+                            context,
                         );
                     });
                     set_rendered_children(
@@ -807,7 +817,7 @@ fn suspense_diff(
                         &old_suspended_nodes,
                         old_suspended_mount,
                     )
-                    .diff_node(children.as_vnode(), dom, None);
+                    .diff_node(children.as_vnode(), dom, None, context);
                     set_suspense_mounts_render_mode(
                         dom,
                         children.as_vnode(),
@@ -823,6 +833,7 @@ fn suspense_diff(
                         MountedVNode::new(&mounted_children, new_children_mount),
                         dom,
                         to,
+                        context,
                     );
                 });
 
@@ -880,6 +891,7 @@ fn replace_placeholder_with(
     children: MountedVNode<'_>,
     dom: &mut VirtualDom,
     to: Option<&mut (dyn WriteMutations + '_)>,
+    context: Option<DiffContext<'_>>,
 ) {
     // Invariant: `placeholder` is the currently visible fallback and `children` is the already
     // materialized retained branch.
@@ -893,7 +905,7 @@ fn replace_placeholder_with(
     // scope subtree) instead of rebuilding it, so component state and scope ids
     // survive the fallback -> children swap.
     if let Some(to) = to.as_deref_mut() {
-        let site = insertion_site_at(placeholder.mounted_vnode(), dom, None);
+        let site = insertion_site_at(placeholder.mounted_vnode(), dom, context);
         site.create_and_place_with_result(to, dom.runtime.clone(), |to| {
             let created = children.vnode().recreate_with_mount(
                 dom,

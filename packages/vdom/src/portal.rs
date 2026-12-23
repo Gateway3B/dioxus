@@ -323,7 +323,7 @@ impl RenderDriver for PortalDriver {
         &self,
         dom: &mut VirtualDom,
         scope_id: ScopeId,
-        _: Option<DiffContext<'_>>,
+        parent_context: Option<DiffContext<'_>>,
         mut to: Option<&mut (dyn WriteMutations + '_)>,
     ) {
         let (target_id, new_children) = portal_props(dom, scope_id);
@@ -373,6 +373,7 @@ impl RenderDriver for PortalDriver {
                 new_children.as_vnode(),
                 dom,
                 render_to.as_deref_mut(),
+                parent_context,
             );
             dom.replace_mounted_component_root_mount(old_mount, new_mount, old_render_parent);
             dom.scopes[scope_id.index()].last_rendered_node =
