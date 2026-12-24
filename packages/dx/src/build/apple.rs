@@ -654,6 +654,33 @@ impl BuildRequest {
         Ok(())
     }
 
+    /// Link a simulator app with its application identifier inside the executable, as Xcode does.
+    ///
+    /// The simulator runs unsigned apps and reads this section in place of a signature's
+    /// entitlements. Without an application identifier the Keychain answers every call with
+    /// `errSecMissingEntitlement` (-34018).
+    pub(crate) fn simulated_entitlements_arg(&self) -> Option<String> {
+        if self.triple.environment != target_lexicon::Environment::Sim {
+            return None;
+        }
+
+        // Beside the other intermediate files, at a path that stays the same between builds: it is
+        // part of the arguments cargo compares to decide what is fresh.
+        let dir = self.intermediate_dir("simulated-entitlements");
+        let file = dir.join(format!("{}.plist", self.main_target));
+        let xml = simulated_entitlements(&self.bundle_identifier());
+        let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, xml));
+        if let Err(err) = written {
+            tracing::warn!("The Keychain will not work in the simulator: {err}");
+            return None;
+        }
+
+        Some(format!(
+            "-Clink-arg=-Wl,-sectcreate,__TEXT,__entitlements,{}",
+            file.display()
+        ))
+    }
+
     pub async fn codesign_apple(&self, ctx: &BuildContext) -> Result<()> {
         ctx.status_codesigning();
 
@@ -2640,9 +2667,35 @@ async fn adhoc_sign(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The entitlements of an app in the simulator, where no team has signed it. The prefix is the one
+/// Xcode uses for a project without a team.
+fn simulated_entitlements(bundle_id: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>application-identifier</key>
+    <string>FAKETEAMID.{bundle_id}</string>
+</dict>
+</plist>
+"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_simulator_app_is_entitled_to_its_own_keychain() {
+        let xml = simulated_entitlements("com.example.app");
+        let value = plist::Value::from_reader_xml(xml.as_bytes()).unwrap();
+        assert_eq!(
+            value.as_dictionary().unwrap()["application-identifier"].as_string(),
+            Some("FAKETEAMID.com.example.app")
+        );
+    }
 
     #[test]
     fn widget_plist_takes_app_version_and_skips_empty_metadata() {

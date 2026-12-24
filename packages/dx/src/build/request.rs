@@ -1845,6 +1845,7 @@ impl BuildRequest {
                 // iOS: App.app/exe -> Frameworks/ (flat bundle structure)
                 cargo_args.push("-Clink-arg=-Wl,-rpath,@executable_path/Frameworks".to_string());
                 cargo_args.push("-Clink-arg=-Wl,-rpath,@executable_path".to_string());
+                cargo_args.extend(self.simulated_entitlements_arg());
             }
             OperatingSystem::Linux
             | OperatingSystem::Freebsd
