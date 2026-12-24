@@ -103,6 +103,8 @@ pub struct DesktopWindowContext {
     pub(crate) views: RefCell<Vec<objc2::rc::Retained<objc2_ui_kit::UIView>>>,
     #[cfg(target_os = "ios")]
     _keyboard: crate::ios_keyboard::KeyboardObserver,
+    #[cfg(target_os = "ios")]
+    pub(crate) viewport_fit: crate::ios_viewport::ViewportFit,
 }
 
 impl DesktopWindowContext {
@@ -117,6 +119,8 @@ impl DesktopWindowContext {
         Self {
             #[cfg(target_os = "ios")]
             _keyboard: crate::ios_keyboard::KeyboardObserver::new(&webview),
+            #[cfg(target_os = "ios")]
+            viewport_fit: crate::ios_viewport::ViewportFit::new(&webview),
             webview,
             window,
             target_id,

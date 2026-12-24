@@ -373,7 +373,8 @@ impl App {
     #[cfg(target_os = "ios")]
     pub fn handle_ios_viewport_fit_msg(&mut self, msg: IpcMessage, id: WindowId) {
         if let Some(view) = self.webviews.get(&id) {
-            crate::ios_viewport::apply(&view.desktop_context.webview, msg.params());
+            let context = &view.desktop_context;
+            context.viewport_fit.apply(&context.webview, msg.params());
         }
     }
 

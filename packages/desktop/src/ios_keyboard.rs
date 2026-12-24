@@ -57,7 +57,7 @@ pub(crate) const SCRIPT: &str = r#"
 
 /// Fits the WebView above the keyboard for as long as it is kept.
 pub(crate) struct KeyboardObserver {
-    observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    _observers: [Observer; 2],
 }
 
 impl KeyboardObserver {
@@ -92,33 +92,35 @@ impl KeyboardObserver {
         let hidden = observe(&center, will_hide, move |_| fit(&view, 0.0));
 
         Self {
-            observers: vec![changed, hidden],
+            _observers: [changed, hidden],
         }
     }
 }
 
-impl Drop for KeyboardObserver {
+/// Handles a notification for as long as it is kept.
+pub(crate) struct Observer(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl Drop for Observer {
     fn drop(&mut self) {
-        let center = NSNotificationCenter::defaultCenter();
-        for observer in &self.observers {
-            // SAFETY: the center returned this observer when it was added.
-            unsafe { center.removeObserver((**observer).as_ref()) };
-        }
+        // SAFETY: the center returned this observer when it was added.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver((*self.0).as_ref()) };
     }
 }
 
-fn observe(
+pub(crate) fn observe(
     center: &NSNotificationCenter,
     name: &NSNotificationName,
     handler: impl Fn(&NSNotification) + 'static,
-) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+) -> Observer {
     let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
         // SAFETY: the center passes a notification that outlives this call.
         handler(unsafe { notification.as_ref() });
     });
     // SAFETY: UIKit posts keyboard notifications on the main thread, and without a queue the block
     // runs there too, where the views it holds belong.
-    unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) }
+    Observer(unsafe {
+        center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+    })
 }
 
 /// How much of the bottom of the window the keyboard will cover. A keyboard floating on an iPad
