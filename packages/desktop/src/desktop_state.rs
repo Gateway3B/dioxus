@@ -101,6 +101,8 @@ pub struct DesktopWindowContext {
 
     #[cfg(target_os = "ios")]
     pub(crate) views: RefCell<Vec<objc2::rc::Retained<objc2_ui_kit::UIView>>>,
+    #[cfg(target_os = "ios")]
+    _keyboard: crate::ios_keyboard::KeyboardObserver,
 }
 
 impl DesktopWindowContext {
@@ -113,6 +115,8 @@ impl DesktopWindowContext {
         close_behaviour: crate::WindowCloseBehaviour,
     ) -> Self {
         Self {
+            #[cfg(target_os = "ios")]
+            _keyboard: crate::ios_keyboard::KeyboardObserver::new(&webview),
             webview,
             window,
             target_id,

@@ -367,6 +367,7 @@ dunce = "1.0.5"
 percent-encoding = "2.3.2"
 # `gtk3` is what actually renders menus and tray icons on Linux.
 muda = { version = "0.21.2", default-features = false, features = ["gtk3"] }
+block2 = "0.6.2"
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-foundation = { version = "0.3.2", default-features = false }
 objc2-ui-kit = { version = "0.3.2", default-features = false }

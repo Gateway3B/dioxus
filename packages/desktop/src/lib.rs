@@ -21,6 +21,8 @@ mod external;
 mod file_upload;
 mod hooks;
 #[cfg(target_os = "ios")]
+mod ios_keyboard;
+#[cfg(target_os = "ios")]
 mod ios_viewport;
 mod ipc;
 mod menubar;

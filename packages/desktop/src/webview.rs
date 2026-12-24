@@ -670,7 +670,9 @@ impl WebviewInstance {
         // Lay out pages that ask for `viewport-fit=cover` edge to edge (see `ios_viewport`).
         #[cfg(target_os = "ios")]
         {
-            webview = webview.with_initialization_script(crate::ios_viewport::SCRIPT);
+            webview = webview
+                .with_initialization_script(crate::ios_viewport::SCRIPT)
+                .with_initialization_script(crate::ios_keyboard::SCRIPT);
         }
 
         if cfg.disable_context_menu {
