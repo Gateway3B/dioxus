@@ -268,6 +268,50 @@ pub struct RawPermission {
 // iOS Configuration
 // ============================================================================
 
+/// A color of `#RRGGBB` for light mode, and another for dark mode.
+///
+/// ```toml
+/// [ios]
+/// launch_background = { light = "#F6F0E6", dark = "#0D1828" }
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchBackground {
+    pub light: String,
+    /// The light one if there is none.
+    #[serde(default)]
+    pub dark: Option<String>,
+}
+
+impl LaunchBackground {
+    /// `Contents.json` of the color set in the app's asset catalog.
+    pub(crate) fn color_set(&self) -> anyhow::Result<serde_json::Value> {
+        fn color(hex: &str) -> anyhow::Result<serde_json::Value> {
+            let digits = hex.strip_prefix('#').unwrap_or(hex);
+            if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                anyhow::bail!("`[ios] launch_background` takes #RRGGBB colors, not `{hex}`");
+            }
+            let part = |at: usize| format!("0x{}", &digits[at..at + 2]);
+            Ok(serde_json::json!({
+                "color-space": "srgb",
+                "components": { "red": part(0), "green": part(2), "blue": part(4), "alpha": "1.000" },
+            }))
+        }
+
+        let mut colors = vec![serde_json::json!({
+            "idiom": "universal",
+            "color": color(&self.light)?,
+        })];
+        if let Some(dark) = &self.dark {
+            colors.push(serde_json::json!({
+                "idiom": "universal",
+                "appearances": [{ "appearance": "luminosity", "value": "dark" }],
+                "color": color(dark)?,
+            }));
+        }
+        Ok(serde_json::json!({ "colors": colors, "info": { "author": "xcode", "version": 1 } }))
+    }
+}
+
 /// iOS-specific configuration.
 ///
 /// Example:
@@ -326,6 +370,12 @@ pub struct IosConfig {
     pub long_description: Option<String>,
 
     // === iOS-specific settings ===
+    /// The color a start shows until the app has drawn its first screen: in
+    /// the launch screen, and in the empty WebView after it. Without it both
+    /// are white, or black in dark mode.
+    #[serde(default)]
+    pub launch_background: Option<LaunchBackground>,
+
     /// The bundle version string (CFBundleVersion).
     ///
     /// This is the machine-readable build number that must increase with every upload
@@ -1611,6 +1661,23 @@ mod tests {
             config.ios.entitlements.app_groups,
             vec!["group.com.example.app"]
         );
+    }
+
+    #[test]
+    fn test_ios_launch_background() {
+        let config: IosConfig =
+            toml::from_str(r##"launch_background = { light = "#F6F0E6", dark = "#0D1828" }"##)
+                .unwrap();
+        let set = config.launch_background.unwrap().color_set().unwrap();
+        assert_eq!(set["colors"][0]["color"]["components"]["green"], "0xF0");
+        assert_eq!(set["colors"][1]["appearances"][0]["value"], "dark");
+        assert_eq!(set["colors"][1]["color"]["components"]["blue"], "0x28");
+
+        let wrong = LaunchBackground {
+            light: "white".into(),
+            dark: None,
+        };
+        assert!(wrong.color_set().is_err());
     }
 
     #[test]

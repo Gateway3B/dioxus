@@ -24,6 +24,10 @@
       "description": "Unified deep linking configuration.\nURL schemes and universal links declared here are mapped to platform-specific\nconfigurations. Use `[ios]`, `[android]`, `[macos]` sections for overrides.",
       "$ref": "#/$defs/DeepLinkConfig"
     },
+    "hosted": {
+      "description": "Hosted mode's settings (`--hosted`).",
+      "$ref": "#/$defs/HostedConfig"
+    },
     "ios": {
       "description": "iOS-specific configuration.",
       "$ref": "#/$defs/IosConfig"
@@ -959,6 +963,23 @@
         }
       }
     },
+    "HostedConfig": {
+      "description": "Hosted mode (`--hosted`): the app's web build in the platform's WebView, beside a native host.",
+      "type": "object",
+      "properties": {
+        "page_updates": {
+          "description": "Over-the-air pages: the host takes newer web builds without a new app.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageUpdatesConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "IosConfig": {
       "description": "iOS-specific configuration.\n\nExample:\n```toml\n[ios]\ndeployment_target = \"15.0\"\nidentifier = \"com.example.myapp.ios\"  # Override bundle.identifier for iOS\n\n[ios.entitlements]\napp-groups = [\"group.com.example.app\"]\n\n[ios.plist]\nUIBackgroundModes = [\"location\", \"fetch\"]\n```",
       "type": "object",
@@ -1045,6 +1066,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "launch_background": {
+          "description": "The color a start shows until the app has drawn its first screen: in\nthe launch screen, and in the empty WebView after it. Without it both\nare white, or black in dark mode.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchBackground"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "long_description": {
@@ -1259,6 +1291,25 @@
       },
       "required": [
         "identifier"
+      ]
+    },
+    "LaunchBackground": {
+      "description": "A color of `#RRGGBB` for light mode, and another for dark mode.\n\n```toml\n[ios]\nlaunch_background = { light = \"#F6F0E6\", dark = \"#0D1828\" }\n```",
+      "type": "object",
+      "properties": {
+        "dark": {
+          "description": "The light one if there is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "light": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "light"
       ]
     },
     "LinuxConfig": {
@@ -2012,6 +2063,31 @@
           ]
         }
       }
+    },
+    "PageUpdatesConfig": {
+      "description": "Where a host looks for pages, built into the host so they work with no app code.\n\n```toml\n[hosted.page_updates]\nendpoint = \"https://updates.example.com/{{target}}/pages.json\"\npubkey = \"RWQ...\"\n```",
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "description": "The manifest URL. May contain `{{target}}`, `{{arch}}` and `{{current_version}}`.",
+          "type": "string"
+        },
+        "pubkey": {
+          "description": "The minisign public key pages are signed with.",
+          "type": "string"
+        },
+        "variant": {
+          "description": "Take `pages[\"<target>-<variant>\"]` rather than `pages[\"<target>\"]`, for a build made for\none distribution (a store).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "endpoint",
+        "pubkey"
+      ]
     },
     "PermissionsConfig": {
       "description": "Unified permission configuration that maps to platform-specific identifiers.\n\nExample:\n```toml\n[permissions]\nlocation = { precision = \"fine\", description = \"Track your runs\" }\ncamera = { description = \"Take photos for your profile\" }\n```",

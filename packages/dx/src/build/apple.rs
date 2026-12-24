@@ -47,6 +47,10 @@ use tokio::process::Command;
 /// Minimum iOS version of the app when `[ios] deployment_target` is unset.
 const DEFAULT_IOS_DEPLOYMENT_TARGET: &str = "15.0";
 
+/// The asset catalog's name for the `[ios] launch_background`. dioxus-desktop looks it up by this
+/// name too, for the WebView (`ios_launch.rs`).
+const LAUNCH_BACKGROUND: &str = "LaunchBackground";
+
 /// Minimum iOS version of a widget when neither it nor `[ios]` sets one.
 const DEFAULT_IOS_WIDGET_DEPLOYMENT_TARGET: &str = "16.0";
 
@@ -540,42 +544,55 @@ impl BuildRequest {
         }
     }
 
-    /// Compile the `[ios] icon`, or else the `[bundle] icon` (an SVG, or the largest image), into the app's
-    /// `Assets.car` and merge the icon keys actool declares into its `Info.plist`.
-    pub(crate) async fn write_ios_app_icon(&self) -> Result<()> {
-        let Some(icons) = self
+    /// Compile the `[ios] icon`, or else the `[bundle] icon` (an SVG, or the largest image), and the
+    /// `[ios] launch_background` into the app's `Assets.car`, and name them in its `Info.plist`.
+    pub(crate) async fn write_ios_asset_catalog(&self) -> Result<()> {
+        let icons = self
             .config
             .ios
             .icon
             .as_ref()
-            .or(self.config.bundle.icon.as_ref())
-        else {
+            .or(self.config.bundle.icon.as_ref());
+        let launch_background = self.config.ios.launch_background.as_ref();
+        if icons.is_none() && launch_background.is_none() {
             return Ok(());
-        };
-
-        // Any format will do: an SVG, or the largest image in the list.
-        let paths: Vec<PathBuf> = icons
-            .iter()
-            .filter_map(|icon| self.canonicalize_icon_path(Path::new(icon)).ok())
-            .collect();
-        let (icon, transparent) = super::icon::Source::pick(&paths)?.opaque(1024)?;
-        if transparent {
-            tracing::warn!(
-                "The app icon has transparent pixels, but iOS app icons must be opaque, so it \
-                 was placed on white. Give iOS an opaque image with `[ios] icon` in Dioxus.toml \
-                 to choose the background."
-            );
         }
 
         let scratch = tempfile::tempdir()?;
         let catalog = scratch.path().join("Assets.xcassets");
-        let icon_set = catalog.join("AppIcon.appiconset");
-        std::fs::create_dir_all(&icon_set)?;
-        std::fs::write(
-            icon_set.join("Contents.json"),
-            r#"{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}]}"#,
-        )?;
-        icon.save(icon_set.join("icon.png"))?;
+
+        if let Some(icons) = icons {
+            // Any format will do: an SVG, or the largest image in the list.
+            let paths: Vec<PathBuf> = icons
+                .iter()
+                .filter_map(|icon| self.canonicalize_icon_path(Path::new(icon)).ok())
+                .collect();
+            let (icon, transparent) = super::icon::Source::pick(&paths)?.opaque(1024)?;
+            if transparent {
+                tracing::warn!(
+                    "The app icon has transparent pixels, but iOS app icons must be opaque, so it \
+                     was placed on white. Give iOS an opaque image with `[ios] icon` in Dioxus.toml \
+                     to choose the background."
+                );
+            }
+
+            let icon_set = catalog.join("AppIcon.appiconset");
+            std::fs::create_dir_all(&icon_set)?;
+            std::fs::write(
+                icon_set.join("Contents.json"),
+                r#"{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}]}"#,
+            )?;
+            icon.save(icon_set.join("icon.png"))?;
+        }
+
+        if let Some(background) = launch_background {
+            let color_set = catalog.join(format!("{LAUNCH_BACKGROUND}.colorset"));
+            std::fs::create_dir_all(&color_set)?;
+            std::fs::write(
+                color_set.join("Contents.json"),
+                background.color_set()?.to_string(),
+            )?;
+        }
 
         let sdk = match self.triple.environment {
             target_lexicon::Environment::Sim => "iphonesimulator",
@@ -600,12 +617,11 @@ impl BuildRequest {
                 sdk,
                 "--minimum-deployment-target",
                 deployment_target,
-                "--app-icon",
-                "AppIcon",
                 "--output-format",
                 "human-readable-text",
-                "--output-partial-info-plist",
             ])
+            .args(icons.map_or(&[][..], |_| &["--app-icon", "AppIcon"]))
+            .arg("--output-partial-info-plist")
             .arg(&partial)
             .arg(&catalog)
             .output()
@@ -629,6 +645,11 @@ impl BuildRequest {
         let info_plist = self.root_dir().join("Info.plist");
         let mut info: plist::Dictionary = plist::from_file(&info_plist)?;
         info.extend(plist::from_file::<_, plist::Dictionary>(&partial)?);
+        if launch_background.is_some() {
+            let mut screen = plist::Dictionary::new();
+            screen.insert("UIColorName".into(), LAUNCH_BACKGROUND.into());
+            info.insert("UILaunchScreen".into(), screen.into());
+        }
         plist::to_file_xml(&info_plist, &info)?;
         Ok(())
     }

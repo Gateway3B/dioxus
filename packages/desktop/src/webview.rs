@@ -732,6 +732,9 @@ impl WebviewInstance {
         };
         let webview = webview.unwrap();
 
+        #[cfg(target_os = "ios")]
+        crate::ios_launch::show_launch_background(&webview);
+
         // WebView2 leaves the window blank when its render process ends.
         #[cfg(target_os = "windows")]
         report_ended_render_process(&webview, app_context.proxy.to_owned(), window.id());
