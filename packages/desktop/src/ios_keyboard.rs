@@ -24,6 +24,10 @@ use std::ptr::NonNull;
 use wry::{WebView, WebViewExtIOS as _};
 
 /// Scrolls the field being typed in back into view when the page gets shorter.
+///
+/// `100dvh` follows a few frames after `resize`. Until then the page is taller than the window, so
+/// the document would scroll instead of the part of the page the field is in, and scroll back once
+/// the page fits. So this waits for a moment, and looks again until the page has settled.
 pub(crate) const SCRIPT: &str = r#"
 (function () {
     var height = window.innerHeight;
@@ -31,9 +35,22 @@ pub(crate) const SCRIPT: &str = r#"
         var shorter = window.innerHeight < height;
         height = window.innerHeight;
         var field = document.activeElement;
-        if (shorter && field && field.matches("input, textarea, select, [contenteditable]")) {
-            field.scrollIntoViewIfNeeded(true);
+        if (!shorter || !field || !field.matches("input, textarea, select, [contenteditable]")) {
+            return;
         }
+        var frames = 0;
+        requestAnimationFrame(function show() {
+            if (document.activeElement !== field) {
+                return;
+            }
+            frames += 1;
+            if (frames > 2) {
+                field.scrollIntoViewIfNeeded(true);
+            }
+            if (frames < 20) {
+                requestAnimationFrame(show);
+            }
+        });
     });
 })();
 "#;
