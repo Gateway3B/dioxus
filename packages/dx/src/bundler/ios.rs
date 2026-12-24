@@ -24,7 +24,8 @@ impl BundleContext<'_> {
         Ok(vec![app_path])
     }
 
-    /// Package a signed iOS `.app` into an App Store distributable `.ipa`.
+    /// Package an iOS `.app` into an `.ipa`: one for the App Store when it is signed, or, when
+    /// no signature was asked for, one to sign later.
     pub(crate) async fn bundle_ios_ipa(&self, bundles: &[Bundle]) -> Result<IosBundled> {
         validate_ios_ipa_target(&self.target(), self.binary_arch())?;
 
@@ -50,7 +51,10 @@ impl BundleContext<'_> {
             );
         }
 
-        verify_codesigned_app(app_path).await?;
+        accept_signature(
+            verify_codesigned_app(app_path).await,
+            self.build.should_codesign,
+        )?;
 
         let output_dir = self.project_out_directory().join("ipa");
         std::fs::create_dir_all(&output_dir)?;
@@ -102,6 +106,22 @@ fn validate_ios_ipa_target(target: &str, arch: Arch) -> Result<()> {
     Ok(())
 }
 
+/// Whether an app goes into the `.ipa` after `codesign` looked at it. A signature that was asked
+/// for has to be there. Without one, the app is packed as it is: a build that only checks that
+/// the app can be packed has no certificate.
+fn accept_signature(verified: Result<()>, wanted: bool) -> Result<()> {
+    match verified {
+        Err(_) if !wanted => {
+            tracing::warn!(
+                "Packing an unsigned .ipa. Neither an iPhone nor App Store Connect accepts it \
+                 before it is signed. Pass `--codesign true` or `--appstore` to sign it here."
+            );
+            Ok(())
+        }
+        verified => verified,
+    }
+}
+
 async fn verify_codesigned_app(app_path: &Path) -> Result<()> {
     verify_codesigned_app_with(Path::new("codesign"), app_path).await
 }
@@ -122,4 +142,18 @@ async fn verify_codesigned_app_with(codesign: &Path, app_path: &Path) -> Result<
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accept_signature;
+    use anyhow::anyhow;
+
+    #[test]
+    fn only_a_signature_that_was_asked_for_is_required() {
+        let unsigned = || Err(anyhow!("code object is not signed at all"));
+        assert!(accept_signature(unsigned(), true).is_err());
+        assert!(accept_signature(unsigned(), false).is_ok());
+        assert!(accept_signature(Ok(()), true).is_ok());
+    }
 }
