@@ -312,6 +312,9 @@ impl WindowConfig {
 
     /// Set a custom navigation handler for non-dioxus URLs.
     /// Return true to allow navigation inside the webview, false to block.
+    ///
+    /// It is asked about the page itself: on Windows, macOS and iOS the frames in it load
+    /// without it.
     pub fn with_navigation_handler(mut self, f: impl Fn(&str) -> bool + 'static) -> Self {
         self.navigation_handler = Some(Box::new(f));
         self

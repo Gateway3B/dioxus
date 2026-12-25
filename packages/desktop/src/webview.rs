@@ -732,6 +732,9 @@ impl WebviewInstance {
         };
         let webview = webview.unwrap();
 
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        crate::darwin_frames::allow(&webview);
+
         #[cfg(target_os = "ios")]
         crate::ios_launch::show_launch_background(&webview);
 

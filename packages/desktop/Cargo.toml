@@ -75,7 +75,7 @@ webview2-com = { workspace = true }
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = { workspace = true }
 block2 = { workspace = true }
-objc2-foundation = { workspace = true, features = ["NSDictionary", "NSNotification", "NSOperation", "NSString", "NSThread", "NSValue", "block2"] }
+objc2-foundation = { workspace = true, features = ["NSDictionary", "NSNotification", "NSOperation", "NSString", "NSThread", "NSURL", "NSURLRequest", "NSValue", "block2"] }
 objc2-ui-kit = { workspace = true, features = ["UIColor", "UIGeometry", "UIResponder", "UIScreen", "UIScrollView", "UIView", "UIViewController", "UIWindow", "objc2-core-foundation"] }
 
 # use rustls on android
@@ -94,6 +94,8 @@ webbrowser = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true }
+block2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSString", "NSURL", "NSURLRequest"] }
 objc2-app-kit = { workspace = true, features = ["NSView"] }
 
 [build-dependencies]

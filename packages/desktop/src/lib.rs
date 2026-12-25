@@ -9,6 +9,8 @@ mod android_sync_lock;
 mod app;
 mod assets;
 mod config;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod darwin_frames;
 mod default_icon;
 mod desktop_context;
 mod desktop_state;
